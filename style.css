@@ -1,0 +1,34 @@
+:root{color-scheme:dark;--bg:#101110;--panel:#1a1d19;--edge:#383e34;--ink:#f3f5ef;--muted:#b8c0b1;--lime:#cbfa64;--on-accent:#172009;--track:#3a4330;font:16px/1.45 system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light;--bg:#f2f4eb;--panel:#fff;--edge:#c3cbb9;--ink:#202619;--muted:#4f5e46;--lime:#477315;--on-accent:#fff;--track:#dce5d1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+.top,main{max-width:900px;margin:auto;padding-inline:clamp(16px,4vw,36px)}
+.top{display:flex;justify-content:space-between;align-items:center;padding-block:calc(12px + env(safe-area-inset-top)) 12px;border-bottom:1px solid var(--edge)}
+.brand{font-weight:850;letter-spacing:.16em}.brand span,.accent{color:var(--lime)}
+h1{font-size:clamp(2.3rem,8vw,4rem);line-height:1;margin:.3em 0;letter-spacing:-.06em}
+h2{margin:0 0 .65rem;font-size:1.2rem}h3,p{margin:.4rem 0}
+.page-head{margin:24px 0 18px}.date-control{margin-top:14px}
+.grid,.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:22px;padding:18px;margin-bottom:12px;min-width:0}
+.grid>.card{margin:0}.grid{margin-bottom:12px}
+.hero{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:clamp(12px,5vw,32px)}
+.ring{display:grid;place-items:center;width:clamp(105px,30vw,166px);aspect-ratio:1;border-radius:50%;background:radial-gradient(closest-side,var(--panel) 86%,transparent 87%),conic-gradient(var(--lime) var(--percent),var(--track) 0);text-align:center}
+.ring strong{font-size:clamp(1.45rem,6vw,2.2rem);line-height:1}.ring small{display:block}
+small,.muted,label{color:var(--muted)}strong{overflow-wrap:anywhere}.stat{font-size:1.55rem;font-weight:750}
+.row,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.row{justify-content:space-between}.stack{display:grid;gap:10px}
+label{display:grid;gap:4px;min-width:0;font-size:.9rem}label.check{display:flex;align-items:center;min-height:44px}
+button,input,select{font:inherit;min-height:44px;border:1px solid var(--edge);border-radius:12px;background:var(--bg);color:var(--ink);padding:7px 10px;min-width:0}
+input,select{width:100%;max-width:100%}input[type=checkbox]{min-height:24px;width:24px;accent-color:var(--lime)}
+button{cursor:pointer}button.primary{background:var(--lime);color:var(--on-accent);border-color:transparent;font-weight:750}
+button[aria-pressed=true]{border-color:var(--lime);color:var(--lime)}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+progress{width:100%;height:9px;appearance:none;border:0;border-radius:20px;background:var(--track);overflow:hidden}
+progress::-webkit-progress-bar{background:var(--track)}progress::-webkit-progress-value{background:var(--lime);transition:width .22s}progress::-moz-progress-bar{background:var(--lime)}
+.item{padding:11px 0;border-top:1px solid var(--edge);overflow-wrap:anywhere}.item form{margin-top:6px}.inline-input{flex:1;min-width:90px}
+nav{position:fixed;z-index:1;bottom:0;left:0;right:0;display:flex;justify-content:center;background:var(--panel);border-top:1px solid var(--edge);padding:5px 4px calc(5px + env(safe-area-inset-bottom))}
+nav button{background:transparent;border-color:transparent;border-radius:10px;flex:1;max-width:150px;padding:4px 1px;font-size:clamp(.68rem,2.8vw,.84rem);color:var(--muted)}nav button span{display:block;font-size:1.1rem}
+nav button[aria-current=page]{color:var(--lime);font-weight:750;background:var(--track)}
+#notice:not(:empty){position:fixed;z-index:2;bottom:calc(66px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(calc(100% - 28px),470px);background:var(--panel);border:1px solid var(--lime);border-radius:12px;padding:10px 14px;margin:0}
+.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.calendar button{padding:3px 0;font-size:.75rem}.calendar small{display:block;font-size:.64rem}
+@media(max-width:370px){.card{padding:13px}.hero{gap:10px}.grid{gap:8px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
