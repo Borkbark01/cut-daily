@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { KEY, fresh, emptyDay, shift, weekStart, nextCheckin, totals, waterTotal,
+import { KEY, fresh, emptyDay, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal,
   hitList, consistency, streak, readBackup, load, save } from './model.mjs';
 
 const memory = () => {
@@ -59,4 +59,14 @@ test('week boundaries and check-in use local calendar days', () => {
   assert.equal(weekStart('2026-06-07'), '2026-06-01');
   assert.equal(nextCheckin('2026-06-07', 1), '2026-06-08');
   assert.equal(nextCheckin('2026-06-08', 1), '2026-06-08');
+});
+
+test('month navigation and grids handle leap days and year boundaries', () => {
+  assert.equal(shiftMonth('2026-01-31', -1), '2025-12-01');
+  assert.equal(shiftMonth('2026-12-31', 1), '2027-01-01');
+  const february = monthGrid('2024-02-29');
+  assert.equal(february.length, 35);
+  assert.deepEqual(february.slice(0, 5), [null, null, null, '2024-02-01', '2024-02-02']);
+  assert.equal(february.filter(Boolean).at(-1), '2024-02-29');
+  assert.equal(monthGrid('2026-03-01').length, 42);
 });

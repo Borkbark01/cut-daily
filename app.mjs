@@ -1,4 +1,4 @@
-import { KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save } from './model.mjs';
+import { KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save } from './model.mjs';
 
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
@@ -10,6 +10,7 @@ const dateLabel = (key, options = { weekday: 'long', month: 'short', day: 'numer
   new Date(key + 'T12:00:00').toLocaleDateString(undefined, options);
 let page = 'Today';
 let selected = dateKey();
+let calendarMonth = shiftMonth(selected, 0);
 let followsToday = true;
 let editing = null;
 let messageTimer;
@@ -115,16 +116,22 @@ function habitMarkup(item) {
 }
 function calendar() {
   const end = dateKey();
-  const first = weekStart(shift(end, -21));
-  const count = 28;
-  return section('Consistency calendar', '<div class="calendar">' +
-    ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(letter => '<small>' + letter + '</small>').join('') +
-    Array.from({ length: count }, (_, index) => {
-      const date = shift(first, index);
-      const score = state.days[date] ? consistency(state, date) + '%' : '–';
-      return date > end ? '<span></span>' : action(date.slice(-2) + '<small>' + score + '</small>', 'pick', date,
-        'aria-label="' + safe(dateLabel(date) + ' ' + (state.days[date] ? score : 'no entries')) +
-        '" aria-pressed="' + (date === selected) + '"');
+  const month = dateLabel(calendarMonth, { month: 'long', year: 'numeric' });
+  const controls = '<div class="row calendar-header"><h3 aria-live="polite">' + safe(month) + '</h3><div class="actions">' +
+    action('‹', 'month', -1, 'aria-label="Previous month"') +
+    action('›', 'month', 1, 'aria-label="Next month"' + (calendarMonth >= shiftMonth(end, 0) ? ' disabled' : '')) +
+    '</div></div>';
+  return section('Consistency calendar', controls + '<div class="calendar">' +
+    ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(label => '<small>' + label + '</small>').join('') +
+    monthGrid(calendarMonth).map(date => {
+      if (!date) return '<span aria-hidden="true"></span>';
+      const day = Number(date.slice(-2));
+      if (date > end) return '<span class="future-day">' + day + '</span>';
+      const hasLog = Boolean(state.days[date]);
+      const score = hasLog ? consistency(state, date) + '%' : '–';
+      return action(day + '<small>' + score + '</small>', 'pick', date,
+        'aria-label="' + safe(dateLabel(date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) +
+        ' ' + (hasLog ? score : 'no entries')) + '" aria-pressed="' + (date === selected) + '"');
     }).join('') + '</div>');
 }
 function today(day) {
@@ -228,6 +235,7 @@ function render() {
 function changeDate(key) {
   selected = key;
   followsToday = key === dateKey();
+  calendarMonth = shiftMonth(key, 0);
   editing = null;
   render();
 }
@@ -255,9 +263,18 @@ const actions = {
   shift: value => changeDate(Number(value) < 0 || selected < dateKey()
     ? shift(selected, Number(value)) : dateKey()),
   today: () => changeDate(dateKey()),
+  month(value) {
+    const next = shiftMonth(calendarMonth, Number(value));
+    if (next <= shiftMonth(dateKey(), 0)) {
+      calendarMonth = next;
+      render();
+    }
+  },
   pick(value) {
+    const top = app.querySelector('.calendar-header').getBoundingClientRect().top;
     changeDate(value);
-    app.querySelector('h1').focus();
+    const updatedTop = app.querySelector('.calendar-header').getBoundingClientRect().top;
+    window.scrollBy(0, updatedTop - top);
   },
   water: value => addWater(Number(value)),
   'undo-water': () => editDay(day => day.water.pop(), 'Last water entry removed.'),

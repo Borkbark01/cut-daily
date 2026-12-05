@@ -20,6 +20,22 @@ export function shift(key, amount) {
   date.setDate(date.getDate() + amount);
   return dateKey(date);
 }
+export function shiftMonth(key, amount) {
+  const date = localDate(key.slice(0, 7) + '-01');
+  date.setMonth(date.getMonth() + amount);
+  return dateKey(date);
+}
+export function monthGrid(key) {
+  const start = shiftMonth(key, 0);
+  const end = shiftMonth(start, 1);
+  const first = weekStart(start);
+  const cells = [];
+  for (let day = first; day < end; day = shift(day, 1)) {
+    cells.push(day < start ? null : day);
+  }
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
 const weekday = key => localDate(key).getDay();
 export const weekStart = key => shift(key, -((weekday(key) + 6) % 7));
 export const nextCheckin = (key, target) => shift(key, (target - weekday(key) + 7) % 7);
