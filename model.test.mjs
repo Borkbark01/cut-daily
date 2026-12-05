@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { KEY, fresh, emptyDay, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal,
-  hitList, consistency, streak, readBackup, load, save } from './model.mjs';
+  hitList, consistency, streak, readBackup, load, save, batchNutrition, portionNutrition, batchBalances, logPortion } from './model.mjs';
 
 const memory = () => {
   const values = new Map();
@@ -69,4 +69,41 @@ test('month navigation and grids handle leap days and year boundaries', () => {
   assert.deepEqual(february.slice(0, 5), [null, null, null, '2024-02-01', '2024-02-02']);
   assert.equal(february.filter(Boolean).at(-1), '2024-02-29');
   assert.equal(monthGrid('2026-03-01').length, 42);
+});
+
+test('Phase 1 data migrates with its existing profile, meals and habits', () => {
+  const original = fresh();
+  const { recipes, ...previous } = original;
+  previous.version = 1;
+  previous.days['2026-06-01'] = { ...emptyDay(), steps: 1234 };
+  previous.days['2026-06-01'].foods.push({
+    id: randomUUID(), name: 'Example', meal: 'Snack', calories: 100, protein: 5, carbs: 5, fat: 5
+  });
+  assert.deepEqual(readBackup(previous), { ...previous, version: original.version, recipes: [] });
+});
+
+test('recipe macros scale by cooked weight and inventory tracks each batch', () => {
+  const state = fresh();
+  const recipe = {
+    id: randomUUID(), name: 'Batch', cookedWeight: 600, containers: 3, batches: [randomUUID()],
+    ingredients: [
+      { name: 'A', weight: 200, calories: 100, protein: 5, carbs: 10, fat: 2 },
+      { name: 'B', weight: 100, calories: 400, protein: 20, carbs: 40, fat: 10 }
+    ]
+  };
+  state.recipes.push(recipe);
+  const date = '2026-06-01';
+  assert.deepEqual(batchNutrition(recipe.ingredients), { calories: 600, protein: 30, carbs: 60, fat: 14 });
+  assert.deepEqual(portionNutrition(recipe, 300), { calories: 300, protein: 15, carbs: 30, fat: 7 });
+  logPortion(state, date, recipe.id, 200, 'Lunch', randomUUID());
+  assert.equal(batchBalances(state).get(recipe.batches[0]), 400);
+  assert.throws(() => logPortion(state, date, recipe.id, 401, 'Lunch', randomUUID()), /enough/);
+  recipe.batches.push(randomUUID());
+  logPortion(state, date, recipe.id, 401, 'Dinner', randomUUID());
+  assert.deepEqual([...batchBalances(state).values()], [400, 199]);
+  const stored = readBackup(JSON.parse(JSON.stringify(state)));
+  stored.days[date].foods.shift();
+  assert.deepEqual([...batchBalances(stored).values()], [600, 199]);
+  stored.days[date].foods[0].prep.grams = 700;
+  assert.throws(() => readBackup(stored), /more grams/);
 });

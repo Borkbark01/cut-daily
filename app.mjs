@@ -1,4 +1,4 @@
-import { KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save } from './model.mjs';
+import { KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe } from './model.mjs';
 
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
@@ -157,15 +157,84 @@ function today(day) {
     section('Weekly check-in', '<p>' + dateLabel(nextCheckin(selected, state.profile.checkin)) + '</p>') +
     section('Quick meal logging', foodForm()) + calendar();
 }
+function prepNutrition(sum) {
+  return macros.map(key => n(sum[key]) + ' ' + fields[key][1] +
+    (key === 'calories' ? '' : ' ' + fields[key][0].toLowerCase())).join(' · ');
+}
+function ingredientRow() {
+  return '<fieldset data-ingredient class="form-grid"><legend>Ingredient</legend>' +
+    input('Name', 'ingredientName', '', 'required maxlength="100"') +
+    numeric('Ingredient weight (g)', 'weight', '', .01) +
+    macros.map(key => numeric(fields[key][0] + ' per 100 g (' + fields[key][1] + ')', key, 0)).join('') +
+    action('Remove ingredient', 'remove-ingredient') + '</fieldset>';
+}
+function draftRecipe(form) {
+  const fields = form.elements;
+  const ingredients = [...form.querySelectorAll('[data-ingredient]')].map(row => {
+    const inputs = row.elements;
+    return { name: inputs.ingredientName.value.trim(), weight: Number(inputs.weight.value),
+      ...Object.fromEntries(macros.map(key => [key, Number(inputs[key].value)])) };
+  });
+  return { name: fields.recipeName.value.trim(), cookedWeight: Number(fields.cookedWeight.value),
+    containers: Number(fields.containers.value), ingredients };
+}
+function updateRecipePreview(form) {
+  const recipe = draftRecipe(form);
+  const preview = form.querySelector('output');
+  if (!recipe.ingredients.every(ingredient => ingredient.weight > 0)) {
+    preview.textContent = 'Add an ingredient weight to calculate nutrition.';
+    return;
+  }
+  const total = batchNutrition(recipe.ingredients);
+  const lines = ['Batch: ' + prepNutrition(total)];
+  if (recipe.cookedWeight > 0) {
+    if (recipe.containers > 0) {
+      const grams = recipe.cookedWeight / recipe.containers;
+      lines.push('Each container (' + n(grams) + ' g): ' + prepNutrition(portionNutrition(recipe, grams, total)));
+    }
+    const grams = Number(form.elements.previewWeight.value);
+    if (grams > 0) lines.push('Custom portion (' + n(grams) + ' g): ' + prepNutrition(portionNutrition(recipe, grams, total)));
+  }
+  preview.textContent = lines.join('\n');
+}
+function prepCard() {
+  const balances = batchBalances(state);
+  const recipes = state.recipes.map(recipe => {
+    const available = recipe.batches.map(batch => Math.max(0, balances.get(batch)));
+    const grams = recipe.cookedWeight / recipe.containers;
+    const containersLeft = available.reduce((count, balance) => count + Math.floor((balance + 1e-7) / grams), 0);
+    const gramsLeft = available.reduce((total, balance) => total + balance, 0);
+    const canLog = Math.max(...available) >= .01;
+    return '<div class="item stack"><div class="row"><h3>' + safe(recipe.name) + '</h3>' +
+      action('Prepare another batch', 'prepare', recipe.id) + '</div><div><strong>' + n(gramsLeft) + ' g remaining</strong>' +
+      '<p class="muted">' + containersLeft + ' full containers available · ' + n(grams) + ' g per container</p>' +
+      '<small>Per container: ' + prepNutrition(portionNutrition(recipe, grams)) + '</small></div>' +
+      (canLog ? '<form data-form="portion" data-id="' + recipe.id + '" class="stack"><div class="form-grid">' +
+        select('Meal', 'meal', meals.map(meal => [meal, meal]), 'Lunch') +
+        numeric('Custom portion (g)', 'grams', '', .01, Math.max(...available)) + '</div><output aria-live="polite"></output><div class="actions">' +
+        action('Log one container', 'container', recipe.id, containersLeft ? '' : 'disabled') +
+        submit('Log custom portion') + '</div></form>' : '') + '</div>';
+  }).join('');
+  return section('Meal prep', '<details><summary>Calculate and save a batch</summary><form class="stack" data-form="recipe">' +
+    input('Recipe name', 'recipeName', '', 'required maxlength="100"') +
+    '<p class="muted">Enter each ingredient’s weight and the nutrition per 100 g from its label.</p>' +
+    '<div class="stack" data-ingredients>' + ingredientRow() + '</div><div>' + action('Add ingredient', 'add-ingredient') +
+    '</div><div class="form-grid">' + numeric('Cooked batch weight (g)', 'cookedWeight', '', .01) +
+    numeric('Number of containers', 'containers', 1, 1, 1000, 1) +
+    numeric('Preview a custom portion (g)', 'previewWeight', '', .01, 10000000, 'any', false) +
+    '</div><output aria-live="polite">Add an ingredient weight to calculate nutrition.</output><div>' +
+    submit('Save recipe and batch') + '</div></form></details>' + recipes);
+}
 function nutrition(day) {
   return section('Daily totals', '<p><strong>' + n(totals(day).calories) + ' kcal</strong> · ' +
     remaining(totals(day).calories, state.profile.calories, 'kcal') + '</p>' + macroSummary(totals(day))) +
     section(editing ? 'Edit food' : 'Log a food', foodForm(day.foods.find(food => food.id === editing))) +
     meals.map(meal => section(meal, day.foods.filter(food => food.meal === meal).map(food =>
       '<div class="item row"><div><strong>' + safe(food.name) + '</strong><br><small>' + n(food.calories) + ' kcal · ' +
-      n(food.protein) + ' P · ' + n(food.carbs) + ' C · ' + n(food.fat) + ' F</small></div><div class="actions">' +
+      n(food.protein) + ' P · ' + n(food.carbs) + ' C · ' + n(food.fat) + ' F' +
+      (food.prep ? ' · ' + n(food.prep.grams) + ' g prepared' : '') + '</small></div><div class="actions">' +
       action('Edit', 'edit', food.id) + action('Delete', 'delete', food.id) + '</div></div>').join('') ||
-      '<p class="muted">No entries yet.</p>')).join('');
+      '<p class="muted">No entries yet.</p>')).join('') + prepCard();
 }
 function trainingButtons(day) {
   return '<div class="actions">' + [['done', 'Workout done'], ['rest', 'Planned rest'], ['', 'Clear']].map(([value, label]) =>
@@ -294,12 +363,42 @@ const actions = {
   archive(value) {
     commit(next => { next.habits.find(habit => habit.id === value).until = shift(dateKey(), 1); }, 'Habit archived for future days.');
   },
+  'add-ingredient'(_, button) {
+    const form = button.form;
+    const list = form.querySelector('[data-ingredients]');
+    if (list.children.length >= 100) throw Error('A recipe can contain up to 100 ingredients.');
+    list.insertAdjacentHTML('beforeend', ingredientRow());
+    list.lastElementChild.querySelector('input').focus();
+    updateRecipePreview(form);
+  },
+  'remove-ingredient'(_, button) {
+    const form = button.form;
+    const list = form.querySelector('[data-ingredients]');
+    if (list.children.length === 1) throw Error('Keep at least one ingredient.');
+    button.closest('[data-ingredient]').remove();
+    form.querySelector('[data-action="add-ingredient"]').focus();
+    updateRecipePreview(form);
+  },
+  prepare(value) {
+    commit(next => {
+      const recipe = next.recipes.find(recipe => recipe.id === value);
+      if (!recipe) throw Error('This recipe is no longer available.');
+      recipe.batches.push(makeId());
+    }, 'Another batch added.');
+  },
+  container(value, button) {
+    commit(next => {
+      const recipe = next.recipes.find(recipe => recipe.id === value);
+      if (!recipe) throw Error('This recipe is no longer available.');
+      logPortion(next, selected, value, recipe.cookedWeight / recipe.containers, button.form.elements.meal.value, makeId());
+    }, 'Container logged.');
+  },
   export: download
 };
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
-  try { actions[button.dataset.action](button.dataset.value); }
+  try { actions[button.dataset.action](button.dataset.value, button); }
   catch (error) { notify(error.message); }
 });
 
@@ -315,13 +414,23 @@ const forms = {
         if (previous) {
           const index = day.foods.findIndex(food => food.id === previous);
           if (index < 0) throw Error('This food entry was removed in another tab.');
-          day.foods[index] = entry;
+          day.foods[index] = { ...day.foods[index], ...entry };
         } else day.foods.push(entry);
       }, previous ? 'Food updated.' : 'Food logged.');
     } catch (error) {
       editing = previous;
       throw error;
     }
+  },
+  recipe(_, form) {
+    const recipe = { ...draftRecipe(form), id: makeId(), batches: [makeId()] };
+    if (!validateRecipe(recipe)) {
+      throw Error('Check ingredient names and weights, and use containers of at least 0.01 g.');
+    }
+    commit(next => next.recipes.push(recipe), 'Recipe and batch saved.');
+  },
+  portion(data, form) {
+    commit(next => logPortion(next, selected, form.dataset.id, Number(data.grams), data.meal, makeId()), 'Portion logged.');
   },
   water: data => addWater(Number(data.amount)),
   activity: data => editDay(day => {
@@ -342,6 +451,17 @@ const forms = {
   },
   'habit-value': (data, form) => editDay(day => { day.habits[form.dataset.id] = Number(data.amount); }, 'Habit total saved.')
 };
+document.addEventListener('input', event => {
+  const form = event.target.closest('form[data-form="recipe"]');
+  if (form) updateRecipePreview(form);
+  const portion = event.target.closest('form[data-form="portion"]');
+  if (portion && event.target.name === 'grams') {
+    const recipe = state.recipes.find(recipe => recipe.id === portion.dataset.id);
+    const grams = Number(event.target.value);
+    portion.querySelector('output').textContent = recipe && grams > 0 && Number.isFinite(grams)
+      ? prepNutrition(portionNutrition(recipe, grams)) : '';
+  }
+});
 document.addEventListener('submit', event => {
   const form = event.target;
   if (!form.dataset.form) return;

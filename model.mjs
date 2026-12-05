@@ -1,5 +1,5 @@
 export const KEY = 'cut-daily';
-export const VERSION = 1;
+export const VERSION = 2;
 export const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 export const fields = {
   calories: ['Calories', 'kcal', 2000], protein: ['Protein', 'g', 100],
@@ -11,7 +11,7 @@ export const fields = {
 };
 export const macros = ['calories', 'protein', 'carbs', 'fat'];
 export const defaults = { ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value[2]])), sex: '', checkin: 1 };
-export const fresh = () => ({ version: VERSION, profile: { ...defaults }, days: {}, habits: [] });
+export const fresh = () => ({ version: VERSION, profile: { ...defaults }, days: {}, habits: [], recipes: [] });
 export const emptyDay = () => ({ foods: [], water: [], steps: 0, sleep: 0, workout: '', mealsLogged: false, weight: null, habits: {} });
 export const dateKey = (date = new Date()) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 const localDate = key => new Date(key + 'T12:00:00');
@@ -88,11 +88,59 @@ export function validateProfile(profile) {
     ['', 'Male', 'Female', 'Other'].includes(profile.sex) &&
     Number.isInteger(profile.checkin) && number(profile.checkin, 0, 6);
 }
+export function batchNutrition(ingredients) {
+  return Object.fromEntries(macros.map(key => [key,
+    ingredients.reduce((total, ingredient) => total + ingredient.weight * ingredient[key] / 100, 0)
+  ]));
+}
+export function portionNutrition(recipe, grams, total = batchNutrition(recipe.ingredients)) {
+  return Object.fromEntries(macros.map(key => [key, total[key] * grams / recipe.cookedWeight]));
+}
+export function batchBalances(state) {
+  const balances = new Map();
+  for (const recipe of state.recipes) {
+    for (const batch of recipe.batches) balances.set(batch, recipe.cookedWeight);
+  }
+  for (const day of Object.values(state.days)) {
+    for (const food of day.foods) {
+      if (food.prep) balances.set(food.prep.batch, balances.get(food.prep.batch) - food.prep.grams);
+    }
+  }
+  return balances;
+}
+const gramsTolerance = 1e-7;
+export function logPortion(state, date, recipeId, grams, meal, entryId) {
+  if (!number(grams, .01)) throw Error('Enter a portion weight of at least 0.01 g.');
+  const recipe = state.recipes.find(item => item.id === recipeId);
+  if (!recipe) throw Error('This recipe is no longer available.');
+  const balances = batchBalances(state);
+  const batch = recipe.batches.find(batch => balances.get(batch) + gramsTolerance >= grams);
+  if (!batch) throw Error('No prepared batch has enough for this portion.');
+  const day = state.days[date] ??= emptyDay();
+  day.foods.push({ id: entryId, name: recipe.name, meal, ...portionNutrition(recipe, grams),
+    prep: { batch, grams } });
+}
+export function validateRecipe(recipe) {
+  return record(recipe) && id(recipe.id) && string(recipe.name, 100) &&
+    number(recipe.cookedWeight, .01) && Number.isInteger(recipe.containers) &&
+    number(recipe.containers, 1, 1000) && recipe.cookedWeight / recipe.containers >= .01 && Array.isArray(recipe.ingredients) &&
+    number(recipe.ingredients.length, 1, 100) && recipe.ingredients.every(ingredient =>
+      record(ingredient) && string(ingredient.name, 100) && number(ingredient.weight, .01) &&
+      macros.every(key => number(ingredient[key]))) &&
+    Object.values(batchNutrition(recipe.ingredients)).every(total => number(total)) &&
+    Array.isArray(recipe.batches) && recipe.batches.length > 0 && recipe.batches.every(id);
+}
 export function readBackup(input) {
   if (!record(input)) throw Error('Choose a valid Cut / Daily backup.');
-  // The first release stores schema 1. Add explicit upgrade steps here as schemas evolve.
+  if (input.version === 1) input = { ...input, version: 2, recipes: [] };
   if (input.version !== VERSION) throw Error('This backup uses an unsupported data version.');
-  const { profile, days, habits } = input;
+  const { profile, days, habits, recipes } = input;
+  if (!Array.isArray(recipes) || !recipes.every(validateRecipe) || !unique(recipes)) {
+    throw Error('The backup contains invalid recipes.');
+  }
+  const batchIds = recipes.flatMap(recipe => recipe.batches);
+  const knownBatches = new Set(batchIds);
+  if (knownBatches.size !== batchIds.length) throw Error('The backup contains duplicate batch IDs.');
   if (!validateProfile(profile) || !record(days) || !Array.isArray(habits) ||
       !habits.every(h => record(h) && id(h.id) && string(h.label, 60) && validDate(h.since) &&
         (h.until === null || validDate(h.until) && h.until >= h.since) &&
@@ -102,7 +150,9 @@ export function readBackup(input) {
   for (const [key, day] of Object.entries(days)) {
     if (!validDate(key) || !record(day) || !Array.isArray(day.foods) || !Array.isArray(day.water) ||
         !day.foods.every(food => record(food) && id(food.id) && string(food.name, 100) &&
-          meals.includes(food.meal) && macros.every(macro => number(food[macro]))) ||
+          meals.includes(food.meal) && macros.every(macro => number(food[macro])) &&
+          (food.prep === undefined || record(food.prep) && knownBatches.has(food.prep.batch) &&
+            number(food.prep.grams, .01))) ||
         !day.water.every(entry => record(entry) && id(entry.id) && number(entry.amount, 0.01)) ||
         !unique(day.foods) || !unique(day.water) || !number(day.steps) || !Number.isInteger(day.steps) ||
         !number(day.sleep, 0, 24) || !['', 'done', 'rest'].includes(day.workout) ||
@@ -112,7 +162,11 @@ export function readBackup(input) {
           return habit && (habit.target === null ? typeof value === 'boolean' : number(value));
         })) throw Error('The backup contains an invalid daily entry.');
   }
-  return { version: VERSION, profile, days, habits };
+  const restored = { version: VERSION, profile, days, habits, recipes };
+  if ([...batchBalances(restored).values()].some(grams => grams < -gramsTolerance)) {
+    throw Error('The backup contains a batch with more grams logged than prepared.');
+  }
+  return restored;
 }
 export function load(storage) {
   const raw = storage.getItem(KEY);
