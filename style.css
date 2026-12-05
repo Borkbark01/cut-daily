@@ -32,3 +32,7 @@ nav button[aria-current=page]{color:var(--lime);font-weight:750;background:var(-
 .calendar-header{margin-bottom:8px}.calendar-header h3{margin:0}.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.calendar button{padding:3px 0;font-size:.75rem}.calendar small{display:block;font-size:.64rem}.future-day{display:grid;place-items:center;color:var(--muted);font-size:.75rem;min-height:44px}
 @media(max-width:370px){.card{padding:13px}.hero{gap:10px}.grid{gap:8px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+fieldset[data-ingredient]{min-width:0;margin:0;border:1px solid var(--edge);border-radius:12px;padding:10px}
+details form[data-form=recipe]{margin-top:12px}
+summary{cursor:pointer;min-height:44px;align-content:center}
+output{white-space:pre-line}
