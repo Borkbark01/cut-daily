@@ -36,3 +36,8 @@ fieldset[data-ingredient]{min-width:0;margin:0;border:1px solid var(--edge);bord
 details form[data-form=recipe]{margin-top:12px}
 summary{cursor:pointer;min-height:44px;align-content:center}
 output{white-space:pre-line}
+textarea{width:100%;min-width:0;padding:8px;background:var(--bg);color:var(--ink);border:1px solid var(--edge);border-radius:12px;font:inherit}
+hr{border:0;border-top:1px solid var(--edge);margin:16px 0}
+.trend{display:flex;gap:4px;align-items:flex-start;overflow-x:auto;min-height:145px;padding-block:8px}
+.trend button{flex:1;min-width:32px;padding:4px;color:var(--lime);margin-top:var(--level);align-self:flex-start}
+.progress-photo{display:block;max-width:100%;max-height:360px;margin:12px auto;border-radius:12px}

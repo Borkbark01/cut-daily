@@ -1,4 +1,6 @@
-import { KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe } from './model.mjs';
+import { searchUsda } from './foods.mjs';
+import { partnerSummary, partnerConfig, restorePartnerSession, storePartnerSession, signInPartner, renewPartner, loadPartnerPair, syncPartner, clearPartner } from './partner.mjs';
+import { KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe, ratings, foodSnapshot, recentFoods, previousMeal, weekReport, parseStepImport } from './model.mjs';
 
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
@@ -11,11 +13,18 @@ const dateLabel = (key, options = { weekday: 'long', month: 'short', day: 'numer
 let page = 'Today';
 let selected = dateKey();
 let calendarMonth = shiftMonth(selected, 0);
+let planDate = selected;
 let followsToday = true;
 let editing = null;
 let messageTimer;
 let storageError = '';
 let state = initialize();
+let partnerSession = restorePartnerSession(sessionStorage);
+let sharedRows = [];
+let partnerStatus = '';
+let sharing = false;
+let syncInProgress = false;
+let syncQueued = false;
 function initialize() {
   try { return load(localStorage); }
   catch {
@@ -59,6 +68,7 @@ function commit(change, message, recover = false) {
   storageError = '';
   render();
   notify(message);
+  if (sharing) void refreshPartner();
 }
 function editDay(change, message) {
   commit(next => change(next.days[selected] ??= emptyDay()), message);
@@ -88,7 +98,10 @@ function foodForm(food = {}) {
     input('Food name', 'name', food.name, 'required maxlength="100"') +
     select('Meal', 'meal', meals.map(meal => [meal, meal]), food.meal ?? 'Breakfast') +
     macros.map(key => numeric(fields[key][0] + ' (' + fields[key][1] + ')', key, food[key] ?? '')).join('') +
-    '</div><div class="actions">' + submit(food.id ? 'Save changes' : 'Log food') +
+    input('Barcode (optional)', 'barcode', food.barcode, 'inputmode="numeric" pattern="[0-9]{8,14}" maxlength="14"') +
+    '</div><div class="actions">' + (typeof window.BarcodeDetector === 'function' ?
+      '<label>Scan a barcode photo<input type="file" accept="image/*" capture="environment" data-barcode-camera></label>' : '') +
+    action('Look up barcode', 'barcode-lookup') + submit(food.id ? 'Save changes' : 'Log food') +
     (food.id ? action('Cancel', 'cancel') : '') + '</div></form>';
 }
 function waterCard(day) {
@@ -154,7 +167,7 @@ function today(day) {
       '<small>' + weightProgress + '% toward ' + n(target) + ' lb</small>' + bar('Weight goal', weightProgress, 100))) +
     section('Daily hit list · ' + consistency(state, selected) + '%', hitList(state, selected).map(habitMarkup).join('') +
     '<small>Calories count within 5% of target. Planned rest completes the training habit.</small>') +
-    section('Weekly check-in', '<p>' + dateLabel(nextCheckin(selected, state.profile.checkin)) + '</p>') +
+    checkinCard() +
     section('Quick meal logging', foodForm()) + calendar();
 }
 function prepNutrition(sum) {
@@ -225,6 +238,80 @@ function prepCard() {
     '</div><output aria-live="polite">Add an ingredient weight to calculate nutrition.</output><div>' +
     submit('Save recipe and batch') + '</div></form></details>' + recipes);
 }
+function mealLibrary(day) {
+  const recent = recentFoods(state, selected);
+  const mealOptions = meals.map(name => [name, name]);
+  const saved = state.savedMeals.map(meal => '<div class="item row"><strong>' + safe(meal.name) + '</strong>' +
+    action('Remove', 'remove-saved', meal.id, 'aria-label="Remove ' + safe(meal.name) + ' from saved meals"') + '</div>').join('');
+  const entryForm = (collection, rows, label) => rows.length ? '<form class="stack" data-form="' + collection + '"><div class="form-grid">' +
+    select('Choose ' + label, 'item', rows, rows[0][0]) + select('Meal', 'meal', mealOptions, 'Lunch') +
+    '</div><div>' + submit('Log ' + label) + '</div></form>' : '<p class="muted">Nothing to reuse yet.</p>';
+  const save = day.foods.length ? '<form class="stack" data-form="save-meal"><div class="form-grid">' +
+    input('Library name', 'name', '', 'required maxlength="100"') +
+    select('Source meal', 'meal', mealOptions.filter(([meal]) => day.foods.some(food => food.meal === meal)), '') +
+    '</div><div class="actions"><button class="primary" value="meal">Save whole meal</button>' +
+    '<button class="primary" value="food">Save one food</button></div>' +
+    select('Food to save individually', 'food', day.foods.map(food => [food.id, food.name]), '') + '</form>' : '';
+  return section('Meal library', '<div class="stack">' +
+    entryForm('log-saved', state.savedMeals.map(meal => [meal.id, meal.name]), 'saved item') +
+    entryForm('log-recent', recent.map((food, index) => [String(index), food.name + ' · ' + n(food.calories) + ' kcal']), 'recent food') +
+    '<form class="actions" data-form="copy-meal">' + select('Meal to copy', 'meal', mealOptions, 'Lunch') +
+    submit('Copy most recent previous meal') + '</form>' + save + saved + '</div>');
+}
+function mealPlan() {
+  return section('Meal plan', '<form class="stack" data-form="plan"><div class="form-grid">' +
+    input('Plan date', 'planDate', planDate, 'type="date" required') +
+    meals.map(meal => input(meal, meal, state.plans[planDate]?.[meal], 'maxlength="200"')).join('') +
+    '</div><div>' + submit('Save meal plan') + '</div></form>');
+}
+const checkinDate = () => nextCheckin(shift(selected, -6), state.profile.checkin);
+const ratingLabels = { hunger: 'Hunger', energy: 'Energy', performance: 'Gym performance', sleep: 'Sleep quality' };
+function weeklySummary() {
+  const report = weekReport(state, shift(checkinDate(), -1));
+  const show = (value, unit) => value === null ? '—' : n(value) + ' ' + unit;
+  const row = (label, value) => '<div class="row"><span>' + label + '</span><strong>' + value + '</strong></div>';
+  return '<div class="stack">' +
+    row('Weight change', show(report.weightChange, 'lb')) +
+    macros.map(key => row('Average ' + fields[key][0].toLowerCase(), show(report.nutrition[key], fields[key][1]))).join('') +
+    row('Average steps', show(report.steps, 'steps')) + row('Average water', show(report.water, 'oz')) +
+    row('Workouts completed', String(report.workouts)) + row('Goal completion', n(report.consistency) + '%') +
+    '<small>Seven days ending ' + dateLabel(shift(checkinDate(), -1)) + '. Nutrition averages use ' + report.foodDays +
+    ' days with food entries. Steps and water use ' + report.trackedDays + ' days with any diary entries.</small></div>';
+}
+function checkinGuidance(date) {
+  const periods = [21, 14, 7].map(offset => {
+    const entries = Array.from({ length: 7 }, (_, index) => state.days[shift(date, index - offset)]).filter(Boolean);
+    const weights = entries.filter(entry => entry.weight !== null).map(entry => entry.weight);
+    const logged = entries.filter(entry => entry.mealsLogged && Math.abs(totals(entry).calories - state.profile.calories) <= state.profile.calories * .1).length;
+    return weights.length >= 2 && logged >= 5 ? weights.reduce((sum, value) => sum + value, 0) / weights.length : null;
+  });
+  if (periods.includes(null)) return 'Keep your current target while you gather three weeks of consistent food logs and weigh-ins.';
+  const change = periods[2] - periods[0];
+  return Math.abs(change) < .5 ?
+    'Your weekly averages have been fairly steady. Review portions and logging consistency before deciding whether to change your target.' :
+    'Your weekly averages changed by ' + n(change) + ' lb over two weeks. Review the trend and keep your current target until you decide to adjust it.';
+}
+function checkinCard() {
+  const date = checkinDate();
+  const entry = state.checkins[date];
+  const upcoming = nextCheckin(selected, state.profile.checkin);
+  return section('Weekly check-in', '<p>' + dateLabel(date) + (entry ? ' · Saved' : '') + '</p>' +
+    (upcoming !== date ? '<p class="muted">Next: ' + dateLabel(upcoming) + '</p>' : '') +
+    '<details' + (date === selected && !entry ? ' open' : '') + '><summary>Check-in and weekly report</summary>' +
+    '<form class="stack" data-form="checkin"><div class="form-grid">' +
+    numeric('Morning weight (lb)', 'weight', entry?.weight ?? state.days[date]?.weight, .01) +
+    ratings.map(key => numeric(ratingLabels[key] + ' (1–5)', key, entry?.[key] ?? '', 1, 5, 1)).join('') +
+    '</div><small>1 means low and 5 means high.</small><label>Notes<textarea name="notes" maxlength="2000" rows="3">' +
+    safe(entry?.notes) + '</textarea></label><div>' + submit('Save check-in') + '</div></form><hr>' +
+    weeklySummary() + '<p class="muted">Current calorie target: ' + n(state.profile.calories) + ' kcal.</p><p class="muted">' + checkinGuidance(date) + '</p></details>');
+}
+function foodSearch() {
+  return section('Search USDA FoodData Central', '<form class="stack" data-form="usda"><div class="form-grid">' +
+    input('Food name or barcode', 'query', '', 'required maxlength="100"') +
+    input('USDA API key', 'key', '', 'type="password" required autocomplete="off"') +
+    '</div><small>Search sends the query and key to USDA. Results use nutrition per 100 g.</small><div>' +
+    submit('Search USDA') + '</div><div id="usda-results" role="status"></div></form>');
+}
 function nutrition(day) {
   return section('Daily totals', '<p><strong>' + n(totals(day).calories) + ' kcal</strong> · ' +
     remaining(totals(day).calories, state.profile.calories, 'kcal') + '</p>' + macroSummary(totals(day))) +
@@ -234,27 +321,189 @@ function nutrition(day) {
       n(food.protein) + ' P · ' + n(food.carbs) + ' C · ' + n(food.fat) + ' F' +
       (food.prep ? ' · ' + n(food.prep.grams) + ' g prepared' : '') + '</small></div><div class="actions">' +
       action('Edit', 'edit', food.id) + action('Delete', 'delete', food.id) + '</div></div>').join('') ||
-      '<p class="muted">No entries yet.</p>')).join('') + prepCard();
+      '<p class="muted">No entries yet.</p>')).join('') + prepCard() + mealLibrary(day) + mealPlan() + foodSearch();
 }
 function trainingButtons(day) {
   return '<div class="actions">' + [['done', 'Workout done'], ['rest', 'Planned rest'], ['', 'Clear']].map(([value, label]) =>
     action(label, 'workout', value, 'aria-pressed="' + (day.workout === value && value !== '') + '"')).join('') + '</div>';
+}
+let restEnds = 0;
+let restTimer;
+let exerciseFilter = '';
+const trainingDay = () => ({ sets: [], cardio: [] });
+function updateRestClock() {
+  const output = app.querySelector('#rest-clock');
+  if (!output) return;
+  const seconds = Math.max(0, Math.ceil((restEnds - Date.now()) / 1000));
+  output.textContent = seconds ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+    : restEnds ? 'Rest complete' : 'Ready';
+}
+function workoutDetails() {
+  const log = state.training[selected] ?? trainingDay();
+  const exercises = [...new Set(Object.entries(state.training).filter(([date]) => date <= selected)
+    .flatMap(([, item]) => item.sets.map(set => set.name)))].sort();
+  const exercise = exercises.includes(exerciseFilter) ? exerciseFilter : exercises[0];
+  const history = exercise ? Object.entries(state.training).filter(([date]) => date <= selected).sort().flatMap(([date, item]) => {
+    const matching = item.sets.filter(set => set.name === exercise);
+    return matching.length ? [[date, Math.max(...matching.map(set => set.weight))]] : [];
+  }) : [];
+  const groups = [
+    ...log.sets.map(set => [set, n(set.weight) + ' lb × ' + set.reps, 'remove-set']),
+    ...log.cardio.map(entry => [entry, n(entry.minutes) + ' min · ' + n(entry.distance) + ' mi', 'remove-cardio'])
+  ];
+  const entries = groups.map(([item, detail, remove]) =>
+    '<div class="row item"><span><strong>' + safe(item.name) + '</strong> · ' + detail + '</span>' +
+    action('Remove', remove, item.id, 'aria-label="Remove ' + safe(item.name) + '"') + '</div>').join('');
+  const templates = state.templates.length ? '<form class="stack" data-form="load-template">' +
+    select('Workout template', 'template', state.templates.map(item => [item.id, item.name]), '') +
+    '<div>' + submit('Load template') + '</div></form>' : '';
+  return section('Workout details', '<div class="stack"><form class="stack" data-form="set"><div class="form-grid">' +
+    input('Exercise', 'name', '', 'required maxlength="100"') + numeric('Reps', 'reps', '', 1, 1000, 1) +
+    numeric('Weight (lb)', 'weight', 0) + '</div><div>' + submit('Log set') + '</div></form>' +
+    '<form class="stack" data-form="cardio"><div class="form-grid">' +
+    input('Cardio activity', 'name', '', 'required maxlength="100"') + numeric('Minutes', 'minutes', '', .01, 1440) +
+    numeric('Distance (mi)', 'distance', 0) + '</div><div>' + submit('Log cardio') + '</div></form>' +
+    entries + (log.sets.length ? '<form class="actions" data-form="save-template">' +
+      input('Template name', 'name', '', 'required maxlength="100"') + submit('Save sets as template') + '</form>' : '') +
+    templates + '<div class="actions"><strong id="rest-clock" role="status">Ready</strong>' +
+    action('60 s rest', 'rest-timer', 60) + action('90 s rest', 'rest-timer', 90) +
+    action('120 s rest', 'rest-timer', 120) + action('Stop', 'rest-timer', 0) + '</div></div>') +
+    (history.length ? section('Strength history', select('Exercise history', 'exerciseHistory',
+      exercises.map(name => [name, name]), exercise) + '<p>Heaviest logged set: ' +
+      n(Math.max(...history.map(([, weight]) => weight))) + ' lb</p>' + trend(history.slice(-20), 'lb')) : '');
+}
+function trend(points, unit) {
+  if (!points.length) return '<p class="muted">Log an entry to see your trend.</p>';
+  const values = points.map(([, value]) => value);
+  const low = Math.min(...values);
+  const span = Math.max(...values) - low || 1;
+  return '<div class="trend" aria-label="Interactive trend">' + points.map(([date, value]) =>
+    action('●', 'trend-point', dateLabel(date) + ' · ' + n(value) + ' ' + unit,
+      'style="--level:' + (90 - (value - low) / span * 90) + 'px" aria-label="' +
+      safe(dateLabel(date) + ' ' + n(value) + ' ' + unit) + '"')).join('') +
+    '</div><p class="muted">' + dateLabel(points[0][0], { month: 'short', day: 'numeric' }) + ' – ' +
+    dateLabel(points.at(-1)[0], { month: 'short', day: 'numeric' }) + '</p>';
 }
 function training(day) {
   return section('Workout status', trainingButtons(day)) +
     metric('Weekly workouts', workoutCount(selected), state.profile.workouts, 'sessions') +
     section('Steps and sleep', '<form class="stack" data-form="activity"><div class="form-grid">' +
     numeric('Daily step total', 'steps', day.steps, 0, 10000000, 1) +
-    numeric('Sleep (hours)', 'sleep', day.sleep, 0, 24) + '</div><div>' + submit('Save activity') + '</div></form>');
+    numeric('Sleep (hours)', 'sleep', day.sleep, 0, 24) + '</div><div>' + submit('Save activity') + '</div></form>') +
+    section('Import step total', '<form class="stack" data-form="steps">' +
+      input('Paste steps or date and steps', 'steps', '', 'required maxlength="40" placeholder="YYYY-MM-DD,10000"') +
+      '<div class="actions">' + (navigator.clipboard?.readText ? action('Paste clipboard', 'paste-steps') : '') + submit('Import steps') + '</div></form><small>The import replaces that day’s total.</small>') + workoutDetails();
+}
+function weightTrends() {
+  const points = Object.entries(state.days).filter(([date, day]) => date <= selected && day.weight !== null)
+    .sort().map(([date, day]) => [date, day.weight]);
+  const weekly = new Map();
+  for (const [date, weight] of points) {
+    const week = weekStart(date);
+    const weights = weekly.get(week) ?? [];
+    weights.push(weight);
+    weekly.set(week, weights);
+  }
+  const averages = [...weekly].filter(([, weights]) => weights.length >= 2).slice(-6);
+  const p = state.profile;
+  const current = weigh(selected);
+  const show = value => value === null ? '—' : n(value) + ' lb';
+  const summary = '<p>Starting ' + show(p.start) + ' · Current ' + show(current) + ' · Goal ' + show(p.goal) + '</p>' +
+    (current !== null && p.start !== null ? '<p>Weight change: ' + show(current - p.start) + '</p>' : '') +
+    (current !== null && p.goal !== null ? '<p>Distance to goal: ' + show(Math.abs(current - p.goal)) + '</p>' : '');
+  const fraction = p.start !== null && p.goal !== null && p.start !== p.goal && current !== null
+    ? (current - p.start) / (p.goal - p.start) : 0;
+  const milestones = p.start !== null && p.goal !== null && p.start !== p.goal
+    ? '<p>Milestones: ' + [.25, .5, .75, 1].map(level =>
+      (fraction >= level ? '✓ ' : '') + n(p.start + (p.goal - p.start) * level) + ' lb').join(' · ') + '</p>' : '';
+  const resting = current !== null && p.age >= 19 && p.age <= 78 && p.height && ['Male', 'Female'].includes(p.sex)
+    ? 10 * current * .45359237 + 6.25 * p.height * 2.54 - 5 * p.age + (p.sex === 'Male' ? 5 : -161) : null;
+  const maintenance = resting && resting > 0 ? '<p>Estimated maintenance: ' + n(Math.round(resting * 1.2 / 100) * 100) +
+    '–' + n(Math.round(resting * 1.6 / 100) * 100) +
+    ' kcal/day. This rough range applies two activity assumptions to a Mifflin–St Jeor resting estimate.</p>' : '';
+  const currentMeasurements = state.measurements[selected] ?? {};
+  return section('Weight trend', summary + milestones + maintenance + trend(points.slice(-20), 'lb') +
+    averages.map(([date, weights]) => '<div class="row item"><span>Week of ' + dateLabel(date) + '</span><strong>' +
+      n(weights.reduce((total, weight) => total + weight, 0) / weights.length) + ' lb average</strong></div>').join('')) +
+    section('Body measurements', '<form data-form="measurements" class="stack"><div class="form-grid">' +
+    ['waist', 'chest', 'hips'].map(key => numeric(key[0].toUpperCase() + key.slice(1) + ' (in)', key,
+      currentMeasurements[key], .01, 300, 'any', false)).join('') +
+    '</div><div>' + submit('Save measurements') + '</div></form>') +
+    section('Progress photo', '<label>Add photo for the selected date<input id="progress-photo" type="file" accept="image/*"></label>' +
+      '<small>Keep up to 12 compressed photos on this device. Your backup includes them.</small>' +
+      (state.photos[selected] ? '<img class="progress-photo" alt="Your progress photo for ' + safe(dateLabel(selected)) +
+        '" src="' + safe(state.photos[selected]) + '">' + action('Remove photo', 'remove-photo') : '')) +
+    section('Calorie target history', Object.entries(state.calorieTargets).sort().reverse().slice(0, 12)
+      .map(([date, target]) => '<div class="row item"><span>' + dateLabel(date) + '</span><strong>' + n(target) +
+      ' kcal</strong></div>').join('') || '<p class="muted">Target changes appear here when you edit your goals.</p>');
 }
 function progress(day) {
   const history = Object.entries(state.days).sort(([a], [b]) => b.localeCompare(a)).slice(0, 30);
   return section('Weigh-in', '<form class="actions" data-form="weight">' +
     numeric('Weight (lb)', 'weight', day.weight, .01, 10000000, 'any', false) + submit('Save weigh-in') + '</form>') +
-    calendar() + section('Recent history', history.map(([key, entry]) => '<div class="item"><strong>' + dateLabel(key) +
+    weightTrends() + calendar() + section('Recent history', history.map(([key, entry]) => '<div class="item"><strong>' + dateLabel(key) +
     '</strong><br><small>' + n(entry.steps) + ' steps · ' + n(waterTotal(entry)) + ' oz water · ' +
     (entry.weight === null ? '' : n(entry.weight) + ' lb · ') + consistency(state, key) + '% of habits</small></div>').join('') ||
     '<p class="muted">History appears as you log entries.</p>');
+}
+function partnerCard() {
+  if (!partnerSession) {
+    return section('Partner sync', '<p>Connect to your private two-person Supabase project to compare weekly summaries.</p>' +
+      '<form data-form="partner-login" class="stack">' +
+      input('Supabase project URL', 'url', '', 'type="url" required') +
+      input('Publishable key', 'key', '', 'required') +
+      input('Email', 'email', '', 'type="email" autocomplete="username" required') +
+      input('Password', 'password', '', 'type="password" autocomplete="current-password" required') +
+      '<div>' + submit('Sign in') + '</div></form>');
+  }
+  const your = partnerSummary(state, dateKey());
+  const other = sharedRows.find(row => row.user_id !== partnerSession.userId);
+  const summary = row => row ? '<p>' + n(row.habit_rate) + '% habit completion</p><p>' +
+    n(row.workouts) + ' / ' + n(row.workout_target) + ' workouts</p><p>' + n(row.steps_days) + ' step goal days · ' +
+    n(row.water_days) + ' water goal days</p><p>' + (row.checkin ? 'Checked in' : 'Check-in open') + '</p>'
+    : '<p class="muted">No shared summary this week.</p>';
+  return section('Partner sync', '<div class="grid"><div><h3>You</h3>' + summary(your) + '</div><div><h3>Partner</h3>' +
+    summary(other) + '</div></div><p>Share weekly totals for habits, steps, water, workouts and check-in completion.</p>' +
+    '<p class="muted" role="status" id="partner-status">' + safe(partnerStatus) + '</p><div class="actions">' +
+    action(sharing ? 'Pause sharing' : 'Start sharing', 'sharing') + action('Refresh comparison', 'sync-partner') +
+    action('Delete my shared summaries', 'clear-partner') + action('Sign out', 'partner-logout') + '</div>');
+}
+async function refreshPartner() {
+  if (!partnerSession) return;
+  if (syncInProgress) {
+    syncQueued = true;
+    return;
+  }
+  syncInProgress = true;
+  try {
+    const original = partnerSession;
+    const session = await renewPartner(original);
+    if (partnerSession !== original) return;
+    partnerSession = session;
+    storePartnerSession(sessionStorage, session);
+    const pair = await loadPartnerPair(session);
+    if (partnerSession !== session) return;
+    const rows = await syncPartner(session, pair, partnerSummary(state, dateKey()), sharing);
+    if (partnerSession !== session) return;
+    sharedRows = rows;
+    partnerStatus = sharing ? 'Weekly summary synced.' : 'Partner comparison refreshed.';
+    if (page === 'Profile') {
+      const card = app.querySelector('#partner-area');
+      const focused = document.activeElement?.dataset.action;
+      card.innerHTML = partnerCard();
+      if (focused) card.querySelector('[data-action="' + focused + '"]')?.focus({ preventScroll: true });
+    }
+  } catch (error) {
+    partnerStatus = navigator.onLine ? error.message : 'Offline. Your local entries are saved.';
+    const status = app.querySelector('#partner-status');
+    if (status) status.textContent = partnerStatus;
+  } finally {
+    syncInProgress = false;
+    if (syncQueued) {
+      syncQueued = false;
+      void refreshPartner();
+    }
+  }
 }
 function profile() {
   const p = state.profile;
@@ -272,6 +521,7 @@ function profile() {
     input('Unit (for numeric targets)', 'unit', '', 'maxlength="20"') + '</div><div>' + submit('Add habit') + '</div></form>' +
     state.habits.filter(habit => !habit.until).map(habit => '<div class="item row"><strong>' +
       safe(habit.label) + '</strong>' + action('Archive', 'archive', habit.id) + '</div>').join('')) +
+    '<div id="partner-area">' + partnerCard() + '</div>' +
     section('Local data', '<p>Keep a backup. Clearing browser data or losing this device can erase your entries. Backups contain personal information.</p>' +
     '<div class="stack">' + action('Export backup', 'export') +
     '<label>Restore backup (replaces local data)<input type="file" id="restore" accept=".json,application/json"></label>' +
@@ -293,6 +543,7 @@ function render() {
   nav.innerHTML = Object.entries(pages).map(([name, icon]) =>
     action('<span aria-hidden="true">' + icon + '</span>' + name, 'page', name,
       page === name ? 'aria-current="page"' : '')).join('');
+  updateRestClock();
   if (focusAction && !focused.isConnected) {
     [...document.querySelectorAll('[data-action]')].find(button =>
       button.dataset.action === focusAction && button.dataset.value === focusValue)?.focus({ preventScroll: true });
@@ -303,6 +554,7 @@ function render() {
 }
 function changeDate(key) {
   selected = key;
+  planDate = key;
   followsToday = key === dateKey();
   calendarMonth = shiftMonth(key, 0);
   editing = null;
@@ -379,6 +631,65 @@ const actions = {
     form.querySelector('[data-action="add-ingredient"]').focus();
     updateRecipePreview(form);
   },
+  sharing() {
+    sharing = !sharing;
+    partnerStatus = sharing ? 'Syncing your weekly summary…' : 'Sharing paused. Previously shared totals remain visible.';
+    render();
+    if (sharing) void refreshPartner();
+  },
+  'sync-partner': () => { void refreshPartner(); },
+  'partner-logout'() {
+    storePartnerSession(sessionStorage, null);
+    partnerSession = null;
+    sharedRows = [];
+    sharing = false;
+    partnerStatus = '';
+    render();
+  },
+  async 'clear-partner'() {
+    if (!confirm('Delete the weekly summaries you have already shared?')) return;
+    if (syncInProgress) throw Error('Wait for the current sync to finish.');
+    sharing = false;
+    const session = await renewPartner(partnerSession);
+    partnerSession = session;
+    storePartnerSession(sessionStorage, session);
+    await clearPartner(session, await loadPartnerPair(session));
+    render();
+    notify('Shared summaries deleted.');
+    void refreshPartner();
+  },
+  async 'paste-steps'(_, button) {
+    try {
+      button.form.elements.steps.value = await navigator.clipboard.readText();
+    } catch {
+      throw Error('Use your browser’s Paste command in the steps field.');
+    }
+  },
+  'barcode-lookup'(_, button) {
+    const barcode = button.form.elements.barcode.value.trim();
+    if (!/^\d{8,14}$/.test(barcode)) throw Error('Enter an 8–14 digit barcode first.');
+    window.open('https://world.openfoodfacts.org/product/' + barcode, '_blank', 'noopener,noreferrer');
+  },
+  'rest-timer'(value) {
+    clearInterval(restTimer);
+    restEnds = Number(value) ? Date.now() + Number(value) * 1000 : 0;
+    updateRestClock();
+    if (restEnds) restTimer = setInterval(() => {
+      updateRestClock();
+      if (Date.now() >= restEnds) clearInterval(restTimer);
+    }, 250);
+  },
+  'trend-point': value => notify(value),
+  'remove-photo'() {
+    if (confirm('Remove the progress photo for this date?')) {
+      commit(next => { delete next.photos[selected]; }, 'Photo removed.');
+    }
+  },
+  'remove-set': value => editWorkout(entry => { entry.sets = entry.sets.filter(item => item.id !== value); }, 'Set removed.'),
+  'remove-cardio': value => editWorkout(entry => { entry.cardio = entry.cardio.filter(item => item.id !== value); }, 'Cardio removed.'),
+  'remove-saved'(value) {
+    commit(next => { next.savedMeals = next.savedMeals.filter(item => item.id !== value); }, 'Removed from the meal library.');
+  },
   prepare(value) {
     commit(next => {
       const recipe = next.recipes.find(recipe => recipe.id === value);
@@ -398,15 +709,23 @@ const actions = {
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
-  try { actions[button.dataset.action](button.dataset.value, button); }
+  try { Promise.resolve(actions[button.dataset.action](button.dataset.value, button)).catch(error => notify(error.message)); }
   catch (error) { notify(error.message); }
 });
 
+function editWorkout(change, message) {
+  commit(next => change(next.training[selected] ??= trainingDay(), next), message);
+}
+function addFoodSnapshots(day, foods, meal) {
+  day.foods.push(...foods.map(food => ({ ...foodSnapshot(food), id: makeId(), meal })));
+}
 const forms = {
   food(data) {
     const entry = { id: editing ?? makeId(), name: data.name.trim(), meal: data.meal,
       ...Object.fromEntries(macros.map(key => [key, Number(data[key])])) };
     if (!entry.name) throw Error('Enter a food name.');
+    const barcode = data.barcode.trim();
+    if (barcode) entry.barcode = barcode;
     const previous = editing;
     editing = null;
     try {
@@ -414,13 +733,155 @@ const forms = {
         if (previous) {
           const index = day.foods.findIndex(food => food.id === previous);
           if (index < 0) throw Error('This food entry was removed in another tab.');
-          day.foods[index] = { ...day.foods[index], ...entry };
+          const link = day.foods[index].prep;
+          day.foods[index] = link ? { ...entry, prep: link } : entry;
         } else day.foods.push(entry);
       }, previous ? 'Food updated.' : 'Food logged.');
     } catch (error) {
       editing = previous;
       throw error;
     }
+  },
+  async usda(data, form) {
+    const output = form.querySelector('#usda-results');
+    const button = form.querySelector('button');
+    output.textContent = 'Searching USDA…';
+    button.disabled = true;
+    try {
+      const query = data.query.trim();
+      if (!query || !data.key.trim()) throw Error('Enter a search term and an API key.');
+      const foods = await searchUsda(query, data.key.trim());
+      output.replaceChildren();
+      if (!foods.length) {
+        output.textContent = 'No matches with complete nutrition. Try another search or enter the food manually.';
+        return;
+      }
+      for (const food of foods) {
+        const row = document.createElement('div');
+        row.className = 'row item';
+        const label = document.createElement('span');
+        label.textContent = food.name + ' · ' + n(food.calories) + ' kcal per 100 g';
+        const use = document.createElement('button');
+        use.type = 'button';
+        use.textContent = 'Use 100 g values';
+        use.addEventListener('click', () => {
+          const diary = app.querySelector('form[data-form="food"]');
+          if (editing) {
+            notify('Save or cancel the current edit before using a search result.');
+            return;
+          }
+          diary.elements.name.value = food.name;
+          diary.elements.barcode.value = /^\d{8,14}$/.test(query) ? query : '';
+          for (const key of macros) diary.elements[key].value = food[key];
+          diary.elements.name.focus();
+          notify('Filled nutrition for 100 g. Review the portion before logging.');
+        });
+        row.append(label, use);
+        output.append(row);
+      }
+    } catch (error) {
+      output.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  },
+  async 'partner-login'(data, form) {
+    const button = form.querySelector('button[type="submit"], button.primary');
+    button.disabled = true;
+    try {
+      const configuration = partnerConfig(data.url.trim(), data.key.trim());
+      const session = await signInPartner(configuration, data.email.trim(), data.password);
+      await loadPartnerPair(session);
+      storePartnerSession(sessionStorage, session);
+      partnerSession = session;
+      render();
+      void refreshPartner();
+    } finally {
+      button.disabled = false;
+    }
+  },
+  set(data) {
+    const name = data.name.trim();
+    if (!name) throw Error('Enter an exercise name.');
+    editWorkout(entry => entry.sets.push({ id: makeId(), name, reps: Number(data.reps), weight: Number(data.weight) }), 'Set logged.');
+  },
+  cardio(data) {
+    const name = data.name.trim();
+    if (!name) throw Error('Enter an activity name.');
+    editWorkout(entry => entry.cardio.push({ id: makeId(), name, minutes: Number(data.minutes), distance: Number(data.distance) }), 'Cardio logged.');
+  },
+  'save-template'(data) {
+    const name = data.name.trim();
+    if (!name) throw Error('Enter a template name.');
+    editWorkout((entry, next) => {
+      if (!entry.sets.length) throw Error('Log a set first.');
+      next.templates.push({ id: makeId(), name, sets: entry.sets.map(set => ({ ...set, id: makeId() })) });
+    }, 'Workout template saved.');
+  },
+  'load-template'(data) {
+    editWorkout((entry, next) => {
+      const template = next.templates.find(item => item.id === data.template);
+      if (!template) throw Error('This template is unavailable.');
+      entry.sets.push(...template.sets.map(set => ({ ...set, id: makeId() })));
+    }, 'Workout template loaded.');
+  },
+  measurements(data) {
+    commit(next => {
+      const values = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== '')
+        .map(([key, value]) => [key, Number(value)]));
+      if (Object.keys(values).length) next.measurements[selected] = values;
+      else delete next.measurements[selected];
+    }, 'Measurements saved.');
+  },
+  'save-meal'(data, form, submitter) {
+    const single = submitter?.value === 'food';
+    const name = data.name.trim();
+    if (!name) throw Error('Enter a library name.');
+    commit(next => {
+      const foods = (next.days[selected]?.foods ?? []).filter(food => single ? food.id === data.food : food.meal === data.meal);
+      if (!foods.length) throw Error('Log the food first.');
+      next.savedMeals.push({ id: makeId(), name, foods: foods.map(foodSnapshot) });
+    }, 'Saved to the meal library.');
+  },
+  'log-saved'(data) {
+    commit(next => {
+      const item = next.savedMeals.find(item => item.id === data.item);
+      if (!item) throw Error('This item is no longer saved.');
+      addFoodSnapshots(next.days[selected] ??= emptyDay(), item.foods, data.meal);
+    }, 'Saved item logged.');
+  },
+  'log-recent'(data) {
+    const food = recentFoods(state, selected)[Number(data.item)];
+    if (!food) throw Error('This item is no longer available.');
+    editDay(day => addFoodSnapshots(day, [food], data.meal), 'Recent food logged.');
+  },
+  'copy-meal'(data) {
+    commit(next => {
+      const foods = previousMeal(next, selected, data.meal);
+      if (!foods.length) throw Error('No previous ' + data.meal.toLowerCase() + ' to copy.');
+      addFoodSnapshots(next.days[selected] ??= emptyDay(), foods, data.meal);
+    }, 'Previous meal copied.');
+  },
+  plan(data) {
+    commit(next => {
+      const plan = Object.fromEntries(meals.map(meal => [meal, data[meal].trim()]).filter(([, text]) => text));
+      if (Object.keys(plan).length) next.plans[data.planDate] = plan;
+      else delete next.plans[data.planDate];
+    }, 'Meal plan saved.');
+  },
+  checkin(data) {
+    const date = checkinDate();
+    commit(next => {
+      const weight = Number(data.weight);
+      next.checkins[date] = { weight, notes: data.notes.trim(),
+        ...Object.fromEntries(ratings.map(key => [key, Number(data[key])])) };
+      (next.days[date] ??= emptyDay()).weight = weight;
+    }, 'Weekly check-in saved.');
+  },
+  steps(data) {
+    const { date, steps } = parseStepImport(data.steps, selected);
+    if (date > dateKey()) throw Error('Choose today or an earlier date.');
+    commit(next => { (next.days[date] ??= emptyDay()).steps = steps; }, 'Step total replaced.');
   },
   recipe(_, form) {
     const recipe = { ...draftRecipe(form), id: makeId(), batches: [makeId()] };
@@ -440,7 +901,10 @@ const forms = {
   weight: data => editDay(day => { day.weight = data.weight === '' ? null : Number(data.weight); }, 'Weigh-in saved.'),
   profile(data) {
     const profile = Object.fromEntries(Object.keys(fields).map(key => [key, data[key] === '' ? null : Number(data[key])]));
-    commit(next => { next.profile = { ...profile, sex: data.sex, checkin: Number(data.checkin) }; }, 'Goals saved.');
+    commit(next => {
+      if (next.profile.calories !== profile.calories) next.calorieTargets[dateKey()] = profile.calories;
+      next.profile = { ...profile, sex: data.sex, checkin: Number(data.checkin) };
+    }, 'Goals saved.');
   },
   habit(data) {
     const target = data.target === '' ? null : Number(data.target);
@@ -466,23 +930,89 @@ document.addEventListener('submit', event => {
   const form = event.target;
   if (!form.dataset.form) return;
   event.preventDefault();
-  try { forms[form.dataset.form](Object.fromEntries(new FormData(form)), form); }
+  try {
+    Promise.resolve(forms[form.dataset.form](Object.fromEntries(new FormData(form)), form, event.submitter))
+      .catch(error => notify(error.message));
+  }
   catch (error) { notify(error.message); }
 });
+async function compressPhoto(file) {
+  if (!file.type.startsWith('image/') || file.size > 25000000) throw Error('Choose an image smaller than 25 MB.');
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight));
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    for (const quality of [.76, .6, .45, .3]) {
+      const data = canvas.toDataURL('image/jpeg', quality);
+      if (data.length <= 160000) return data;
+    }
+    throw Error('This photo is still too large. Try cropping or resizing it.');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 document.addEventListener('change', async event => {
   const control = event.target;
   const id = control.dataset.check;
+  if (control.name === 'planDate' && control.value) {
+    planDate = control.value;
+    for (const meal of meals) control.form.elements[meal].value = state.plans[planDate]?.[meal] ?? '';
+    return;
+  }
+  if (control.name === 'exerciseHistory') {
+    exerciseFilter = control.value;
+    render();
+    app.querySelector('[name="exerciseHistory"]')?.focus({ preventScroll: true });
+    return;
+  }
   try {
     if (id) editDay(day => {
       if (id === 'meals') day.mealsLogged = control.checked;
       else day.habits[id] = control.checked;
     }, 'Habit saved.');
     const file = control.files?.[0];
-    if (!file || !['settings', 'restore'].includes(control.id)) return;
+    if (!file) return;
+    if (control.hasAttribute('data-barcode-camera')) {
+      const barcodeInput = control.form.elements.barcode;
+      const bitmap = await createImageBitmap(file);
+      try {
+        const codes = await new window.BarcodeDetector().detect(bitmap);
+        const barcode = codes.find(code => /^\d{8,14}$/.test(code.rawValue))?.rawValue;
+        if (!barcode) throw Error('No readable barcode was found. Enter the digits manually.');
+        barcodeInput.value = barcode;
+        barcodeInput.focus();
+        notify('Barcode found.');
+      } finally {
+        bitmap.close();
+      }
+      return;
+    }
+    if (control.id === 'progress-photo') {
+      const date = selected;
+      const photo = await compressPhoto(file);
+      commit(next => {
+        if (!next.photos[date] && Object.keys(next.photos).length >= 12) throw Error('Remove an older photo before adding another.');
+        next.photos[date] = photo;
+      }, 'Progress photo saved on this device.');
+      return;
+    }
+    if (!['settings', 'restore'].includes(control.id)) return;
     const parsed = JSON.parse(await file.text());
     if (control.id === 'settings') {
       if (parsed.type !== 'cut-daily-profile' || !validateProfile(parsed.profile)) throw Error('Choose a valid personal settings file.');
-      commit(next => { next.profile = parsed.profile; }, 'Personal settings imported.');
+      commit(next => {
+        if (next.profile.calories !== parsed.profile.calories) next.calorieTargets[dateKey()] = parsed.profile.calories;
+        next.profile = parsed.profile;
+      }, 'Personal settings imported.');
     } else {
       const restored = readBackup(parsed);
       if (confirm('Replace the data stored on this device with this backup?')) {
@@ -521,5 +1051,11 @@ function followDate() {
 }
 document.addEventListener('visibilitychange', followDate);
 setInterval(followDate, 30000);
+setInterval(() => { if (partnerSession && (sharing || page === 'Profile') && navigator.onLine) void refreshPartner(); }, 60000);
+window.addEventListener('online', () => { if (sharing) void refreshPartner(); });
 applyTheme();
 render();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Offline setup failed:', error));
+}

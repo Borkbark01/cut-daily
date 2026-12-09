@@ -79,7 +79,7 @@ test('Phase 1 data migrates with its existing profile, meals and habits', () => 
   previous.days['2026-06-01'].foods.push({
     id: randomUUID(), name: 'Example', meal: 'Snack', calories: 100, protein: 5, carbs: 5, fat: 5
   });
-  assert.deepEqual(readBackup(previous), { ...previous, version: original.version, recipes: [] });
+  assert.deepEqual(readBackup(previous), { ...previous, version: original.version, recipes: [], savedMeals: [], plans: {}, checkins: {}, templates: [], training: {}, measurements: {}, calorieTargets: {}, photos: {} });
 });
 
 test('recipe macros scale by cooked weight and inventory tracks each batch', () => {
@@ -106,4 +106,35 @@ test('recipe macros scale by cooked weight and inventory tracks each batch', () 
   assert.deepEqual([...batchBalances(stored).values()], [600, 199]);
   stored.days[date].foods[0].prep.grams = 700;
   assert.throws(() => readBackup(stored), /more grams/);
+});
+
+test('step import distinguishes a selected day from a dated total', async () => {
+  const { parseStepImport } = await import('./model.mjs');
+  assert.deepEqual(parseStepImport('2026-06-01, 10000', '2026-06-04'), { date: '2026-06-01', steps: 10000 });
+  assert.deepEqual(parseStepImport('123', '2026-06-04'), { date: '2026-06-04', steps: 123 });
+  assert.throws(() => parseStepImport('2026-02-30,500', '2026-06-04'), /whole step count/);
+});
+
+test('partner summary shares aggregate metrics only', async () => {
+  const { partnerSummary } = await import('./partner.mjs');
+  const state = fresh();
+  const key = '2026-06-01';
+  state.days[key] = { ...emptyDay(), steps: state.profile.steps, workout: 'done', weight: 145 };
+  state.checkins[key] = { weight: 145, notes: 'Private' };
+  assert.deepEqual(partnerSummary(state, key), {
+    week_start: key, habit_rate: 29, steps_days: 1, water_days: 0, workouts: 1,
+    workout_target: state.profile.workouts, checkin: true
+  });
+});
+
+test('USDA conversion uses nutrient IDs, requires units, and preserves zero values', async () => {
+  const { mapUsdaFood } = await import('./foods.mjs');
+  const food = { description: 'Example', fdcId: 1, foodNutrients: [
+    { nutrientId: 1008, value: 100, unitName: 'KCAL' },
+    { nutrientId: 1003, value: 5, unitName: 'G' },
+    { nutrientId: 1005, value: 20, unitName: 'g' },
+    { nutrientId: 1004, value: 0, unitName: 'G' }
+  ] };
+  assert.deepEqual(mapUsdaFood(food), { name: 'Example', id: 1, calories: 100, protein: 5, carbs: 20, fat: 0 });
+  assert.equal(mapUsdaFood({ ...food, foodNutrients: food.foodNutrients.slice(0, 3) }), null);
 });

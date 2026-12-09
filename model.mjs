@@ -1,5 +1,5 @@
 export const KEY = 'cut-daily';
-export const VERSION = 2;
+export const VERSION = 4;
 export const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 export const fields = {
   calories: ['Calories', 'kcal', 2000], protein: ['Protein', 'g', 100],
@@ -11,7 +11,7 @@ export const fields = {
 };
 export const macros = ['calories', 'protein', 'carbs', 'fat'];
 export const defaults = { ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value[2]])), sex: '', checkin: 1 };
-export const fresh = () => ({ version: VERSION, profile: { ...defaults }, days: {}, habits: [], recipes: [] });
+export const fresh = () => ({ version: VERSION, profile: { ...defaults }, days: {}, habits: [], recipes: [], savedMeals: [], plans: {}, checkins: {}, templates: [], training: {}, measurements: {}, calorieTargets: {}, photos: {} });
 export const emptyDay = () => ({ foods: [], water: [], steps: 0, sleep: 0, workout: '', mealsLogged: false, weight: null, habits: {} });
 export const dateKey = (date = new Date()) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 const localDate = key => new Date(key + 'T12:00:00');
@@ -130,11 +130,88 @@ export function validateRecipe(recipe) {
     Object.values(batchNutrition(recipe.ingredients)).every(total => number(total)) &&
     Array.isArray(recipe.batches) && recipe.batches.length > 0 && recipe.batches.every(id);
 }
+export const ratings = ['hunger', 'energy', 'performance', 'sleep'];
+export const foodSnapshot = food => ({ name: food.name, ...Object.fromEntries(macros.map(key => [key, food[key]])) });
+export function previousMeal(state, key, meal) {
+  const prior = Object.keys(state.days).filter(date => date < key).sort().reverse()
+    .find(date => state.days[date].foods.some(food => food.meal === meal));
+  return prior ? state.days[prior].foods.filter(food => food.meal === meal).map(foodSnapshot) : [];
+}
+export function recentFoods(state, key) {
+  const foods = new Map();
+  for (const date of Object.keys(state.days).filter(date => date <= key).sort().reverse()) {
+    for (const entry of [...state.days[date].foods].reverse()) {
+      const food = foodSnapshot(entry);
+      const token = JSON.stringify({ ...food, name: food.name.toLowerCase() });
+      if (!foods.has(token)) foods.set(token, food);
+      if (foods.size === 12) return [...foods.values()];
+    }
+  }
+  return [...foods.values()];
+}
+export function weekReport(state, end) {
+  const dates = Array.from({ length: 7 }, (_, index) => shift(end, index - 6));
+  const entries = dates.filter(date => state.days[date]);
+  const foodDays = entries.filter(date => state.days[date].foods.length > 0);
+  const weighIns = Object.keys(state.days).filter(date => date <= end && state.days[date].weight !== null).sort();
+  const earlier = weighIns.filter(date => date < dates[0]).at(-1);
+  const latest = weighIns.filter(date => date >= dates[0]).at(-1);
+  const average = (days, value) => days.length ? days.reduce((sum, date) => sum + value(date), 0) / days.length : null;
+  return {
+    weightChange: earlier && latest ? state.days[latest].weight - state.days[earlier].weight : null,
+    nutrition: Object.fromEntries(macros.map(key => [key, average(foodDays, date => totals(state.days[date])[key])])),
+    foodDays: foodDays.length, trackedDays: entries.length,
+    steps: average(entries, date => state.days[date].steps),
+    water: average(entries, date => waterTotal(state.days[date])),
+    workouts: entries.filter(date => state.days[date].workout === 'done').length,
+    consistency: average(dates, date => consistency(state, date))
+  };
+}
+export function parseStepImport(text, fallback) {
+  const match = /^(?:(\d{4}-\d{2}-\d{2})\s*,\s*)?(\d+)$/.exec(text.trim());
+  const date = match?.[1] ?? fallback;
+  const steps = Number(match?.[2]);
+  if (!validDate(date) || !Number.isInteger(steps) || !number(steps)) {
+    throw Error('Paste a whole step count or YYYY-MM-DD,steps.');
+  }
+  return { date, steps };
+}
 export function readBackup(input) {
   if (!record(input)) throw Error('Choose a valid Cut / Daily backup.');
   if (input.version === 1) input = { ...input, version: 2, recipes: [] };
+  if (input.version === 2) input = { ...input, version: 3, savedMeals: [], plans: {}, checkins: {} };
+  if (input.version === 3) input = { ...input, version: 4, templates: [], training: {}, measurements: {}, calorieTargets: {}, photos: {} };
   if (input.version !== VERSION) throw Error('This backup uses an unsupported data version.');
-  const { profile, days, habits, recipes } = input;
+  const { profile, days, habits, recipes, savedMeals, plans, checkins, templates, training, measurements, calorieTargets, photos } = input;
+  const validSet = entry => record(entry) && id(entry.id) && string(entry.name, 100) &&
+    Number.isInteger(entry.reps) && number(entry.reps, 1, 1000) && number(entry.weight);
+  const validCardio = entry => record(entry) && id(entry.id) && string(entry.name, 100) &&
+    number(entry.minutes, .01, 1440) && number(entry.distance);
+  const dated = (items, check) => record(items) && Object.entries(items).every(([date, item]) => validDate(date) && check(item));
+  if (!Array.isArray(templates) || !templates.every(template => record(template) && id(template.id) &&
+      string(template.name, 100) && Array.isArray(template.sets) && template.sets.length > 0 &&
+      template.sets.every(validSet) && unique(template.sets)) || !unique(templates) ||
+      !dated(training, item => record(item) && Array.isArray(item.sets) && item.sets.every(validSet) &&
+        unique(item.sets) && Array.isArray(item.cardio) && item.cardio.every(validCardio) && unique(item.cardio)) ||
+      !dated(measurements, item => record(item) && Object.keys(item).length > 0 &&
+        Object.entries(item).every(([key, value]) => ['waist', 'chest', 'hips'].includes(key) && number(value, .01, 300))) ||
+      !dated(calorieTargets, value => number(value, .01)) ||
+      !dated(photos, value => typeof value === 'string' && value.length <= 160000 &&
+        /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) || Object.keys(photos).length > 12) {
+    throw Error('Workout, measurement, or calorie target data is invalid.');
+  }
+  if (!Array.isArray(savedMeals) || !savedMeals.every(meal => record(meal) && id(meal.id) &&
+    string(meal.name, 100) && Array.isArray(meal.foods) && meal.foods.length > 0 &&
+    meal.foods.every(food => record(food) && string(food.name, 100) && macros.every(key => number(food[key])))) ||
+    !unique(savedMeals) || !record(plans) || !Object.entries(plans).every(([date, slots]) =>
+      validDate(date) && record(slots) && Object.entries(slots).every(([meal, plan]) =>
+        meals.includes(meal) && string(plan, 200))) ||
+    !record(checkins) || !Object.entries(checkins).every(([date, checkin]) =>
+      validDate(date) && record(checkin) && number(checkin.weight, .01) &&
+      ratings.every(key => Number.isInteger(checkin[key]) && number(checkin[key], 1, 5)) &&
+      typeof checkin.notes === 'string' && checkin.notes.length <= 2000)) {
+    throw Error('The meal library, plans, or check-ins are invalid.');
+  }
   if (!Array.isArray(recipes) || !recipes.every(validateRecipe) || !unique(recipes)) {
     throw Error('The backup contains invalid recipes.');
   }
@@ -151,6 +228,7 @@ export function readBackup(input) {
     if (!validDate(key) || !record(day) || !Array.isArray(day.foods) || !Array.isArray(day.water) ||
         !day.foods.every(food => record(food) && id(food.id) && string(food.name, 100) &&
           meals.includes(food.meal) && macros.every(macro => number(food[macro])) &&
+          (food.barcode === undefined || typeof food.barcode === 'string' && /^\d{8,14}$/.test(food.barcode)) &&
           (food.prep === undefined || record(food.prep) && knownBatches.has(food.prep.batch) &&
             number(food.prep.grams, .01))) ||
         !day.water.every(entry => record(entry) && id(entry.id) && number(entry.amount, 0.01)) ||
@@ -162,7 +240,7 @@ export function readBackup(input) {
           return habit && (habit.target === null ? typeof value === 'boolean' : number(value));
         })) throw Error('The backup contains an invalid daily entry.');
   }
-  const restored = { version: VERSION, profile, days, habits, recipes };
+  const restored = { version: VERSION, profile, days, habits, recipes, savedMeals, plans, checkins, templates, training, measurements, calorieTargets, photos };
   if ([...batchBalances(restored).values()].some(grams => grams < -gramsTolerance)) {
     throw Error('The backup contains a batch with more grams logged than prepared.');
   }
