@@ -11,9 +11,6 @@ h2{margin:0 0 .65rem;font-size:1.2rem}h3,p{margin:.4rem 0}
 .grid,.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .card{background:var(--panel);border:1px solid var(--edge);border-radius:22px;padding:18px;margin-bottom:12px;min-width:0}
 .grid>.card{margin:0}.grid{margin-bottom:12px}
-.hero{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:clamp(12px,5vw,32px)}
-.ring{display:grid;place-items:center;width:clamp(105px,30vw,166px);aspect-ratio:1;border-radius:50%;background:radial-gradient(closest-side,var(--panel) 86%,transparent 87%),conic-gradient(var(--lime) var(--percent),var(--track) 0);text-align:center}
-.ring strong{font-size:clamp(1.45rem,6vw,2.2rem);line-height:1}.ring small{display:block}
 small,.muted,label{color:var(--muted)}strong{overflow-wrap:anywhere}.stat{font-size:1.55rem;font-weight:750}
 .row,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.row{justify-content:space-between}.stack{display:grid;gap:10px}
 label{display:grid;gap:4px;min-width:0;font-size:.9rem}label.check{display:flex;align-items:center;min-height:44px}
@@ -30,7 +27,7 @@ nav button{background:transparent;border-color:transparent;border-radius:10px;fl
 nav button[aria-current=page]{color:var(--lime);font-weight:750;background:var(--track)}
 #notice:not(:empty){position:fixed;z-index:2;top:calc(12px + env(safe-area-inset-top));pointer-events:none;left:50%;transform:translateX(-50%);width:min(calc(100% - 28px),470px);background:var(--panel);border:1px solid var(--lime);border-radius:12px;padding:10px 14px;margin:0}
 .calendar-header{margin-bottom:8px}.calendar-header h3{margin:0}.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.calendar button{padding:3px 0;font-size:.75rem}.calendar small{display:block;font-size:.64rem}.future-day{display:grid;place-items:center;color:var(--muted);font-size:.75rem;min-height:44px}
-@media(max-width:370px){.card{padding:13px}.hero{gap:10px}.grid{gap:8px}}
+@media(max-width:370px){.card{padding:13px}.grid{gap:8px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 fieldset[data-ingredient]{min-width:0;margin:0;border:1px solid var(--edge);border-radius:12px;padding:10px}
 details form[data-form=recipe]{margin-top:12px}
@@ -41,3 +38,10 @@ hr{border:0;border-top:1px solid var(--edge);margin:16px 0}
 .trend{display:flex;gap:4px;align-items:flex-start;overflow-x:auto;min-height:145px;padding-block:8px}
 .trend button{flex:1;min-width:32px;padding:4px;color:var(--lime);margin-top:var(--level);align-self:flex-start}
 .progress-photo{display:block;max-width:100%;max-height:360px;margin:12px auto;border-radius:12px}
+
+.disclosure{margin-bottom:10px;min-width:0}
+.disclosure>summary{display:list-item;min-height:48px;padding:12px 14px;border:1px solid var(--edge);border-radius:15px;background:var(--panel);font-weight:650}
+.disclosure>summary small{margin-left:8px;font-weight:400}
+.disclosure-body{padding-top:8px}
+.card .disclosure{margin:8px 0 0}
+.card .disclosure>summary{border-color:transparent;padding-inline:0;font-weight:550}

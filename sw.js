@@ -1,18 +1,19 @@
 // Bump the revision when any precached asset changes.
 const prefix = 'cut-daily-shell-';
-const revision = prefix + '2';
+const revision = prefix + '3';
 const shell = ['./', './index.html', './style.css', './app.mjs', './model.mjs', './partner.mjs', './foods.mjs',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 const scope = new URL(self.registration.scope);
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(revision).then(cache =>
-    cache.addAll(shell.map(path => new Request(new URL(path, scope), { cache: 'reload' })))));
+    cache.addAll(shell.map(path => new Request(new URL(path, scope), { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
-    .filter(key => key.startsWith(prefix) && key !== revision).map(key => caches.delete(key)))));
+    .filter(key => key.startsWith(prefix) && key !== revision).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', event => {

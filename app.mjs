@@ -37,6 +37,11 @@ const safe = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const n = value => format.format(value);
 const section = (title, body) => '<section class="card"><h2>' + title + '</h2>' + body + '</section>';
+const openPanels = new Set();
+const panel = (id, title, content, hint = '') => '<details class="disclosure" data-panel="' + id + '"' +
+  (openPanels.has(id) ? ' open' : '') + '><summary>' + title +
+  (hint ? '<small>' + hint + '</small>' : '') + '</summary><div class="disclosure-body">' +
+  content + '</div></details>';
 const action = (label, name, value = '', attrs = '') =>
   '<button type="button" data-action="' + name + '" data-value="' + safe(value) + '" ' + attrs + '>' + label + '</button>';
 const input = (label, name, value, attrs = '') =>
@@ -94,22 +99,26 @@ function workoutCount(key) {
   return Object.entries(state.days).filter(([date, day]) => date >= start && date <= shift(start, 6) && day.workout === 'done').length;
 }
 function foodForm(food = {}) {
+  const barcode = input('Barcode', 'barcode', food.barcode, 'inputmode="numeric" pattern="[0-9]{8,14}" maxlength="14"') +
+    (typeof window.BarcodeDetector === 'function' ?
+      '<label>Scan a barcode photo<input type="file" accept="image/*" capture="environment" data-barcode-camera></label>' : '') +
+    '<div>' + action('Look up barcode', 'barcode-lookup') + '</div>';
   return '<form data-form="food" class="stack"><div class="form-grid">' +
     input('Food name', 'name', food.name, 'required maxlength="100"') +
     select('Meal', 'meal', meals.map(meal => [meal, meal]), food.meal ?? 'Breakfast') +
     macros.map(key => numeric(fields[key][0] + ' (' + fields[key][1] + ')', key, food[key] ?? '')).join('') +
-    input('Barcode (optional)', 'barcode', food.barcode, 'inputmode="numeric" pattern="[0-9]{8,14}" maxlength="14"') +
-    '</div><div class="actions">' + (typeof window.BarcodeDetector === 'function' ?
-      '<label>Scan a barcode photo<input type="file" accept="image/*" capture="environment" data-barcode-camera></label>' : '') +
-    action('Look up barcode', 'barcode-lookup') + submit(food.id ? 'Save changes' : 'Log food') +
-    (food.id ? action('Cancel', 'cancel') : '') + '</div></form>';
+    '</div><div class="actions">' + submit(food.id ? 'Save changes' : 'Log food') +
+    (food.id ? action('Cancel', 'cancel') : '') + '</div>' +
+    panel('barcode', 'Barcode options', '<div class="stack">' + barcode + '</div>') + '</form>';
 }
 function waterCard(day) {
   const current = waterTotal(day);
-  return section('Water', '<div class="row"><strong>' + n(current) + ' / ' + n(state.profile.water) + ' oz</strong>' +
-    (day.water.length ? action('Undo last', 'undo-water') : '') + '</div>' + bar('Water', current, state.profile.water) +
-    '<div class="actions">' + [8, 16, 24, 32].map(amount => action('+' + amount + ' oz', 'water', amount)).join('') +
-    '</div><form class="actions" data-form="water">' + numeric('Custom ounces', 'amount', '', .01) + submit('Add water') + '</form>');
+  const amounts = values => values.map(amount => action('+' + amount + ' oz', 'water', amount)).join('');
+  return section('Water', '<p><strong>' + n(current) + ' of ' + n(state.profile.water) + ' oz</strong></p>' +
+    bar('Water', current, state.profile.water) + '<div class="actions">' + amounts([8, 16]) +
+    (day.water.length ? action('Undo last', 'undo-water') : '') + '</div>' +
+    panel('water-options', 'Other amounts', '<div class="actions">' + amounts([24, 32]) +
+      '</div><form class="actions" data-form="water">' + numeric('Custom ounces', 'amount', '', .01) + submit('Add water') + '</form>'));
 }
 function habitMarkup(item) {
   const days = streak(state, selected, item.id);
@@ -149,26 +158,22 @@ function calendar() {
 }
 function today(day) {
   const goal = state.profile.calories;
-  const sum = totals(day);
-  const current = weigh(selected);
-  const { start, goal: target } = state.profile;
-  const weightProgress = current !== null && start && target && start !== target
-    ? Math.max(0, Math.min(100, Math.round((current - start) / (target - start) * 100))) : null;
-  return '<section class="card hero" aria-label="Calories"><div class="ring" style="--percent:' +
-    Math.min(sum.calories / goal * 100, 100) + '%"><div><strong>' + n(sum.calories) +
-    '</strong><small>kcal eaten</small></div></div><div><h2>Calories</h2><p class="accent">' +
-    remaining(sum.calories, goal, 'kcal') + '</p><small>' + n(goal) + ' kcal target</small></div></section>' +
-    section('Macros', macroSummary(sum)) +
-    '<div class="grid">' + metric('Steps', day.steps, state.profile.steps, 'steps') +
-    metric('Weekly workouts', workoutCount(selected), state.profile.workouts, 'sessions') + '</div>' +
-    section('Training today', trainingButtons(day)) + waterCard(day) +
-    section('Weight', '<p class="stat">' + (current === null ? '–' : n(current) + ' lb') + '</p>' +
-    (weightProgress === null ? '<small>Set starting and goal weights in Profile.</small>' :
-      '<small>' + weightProgress + '% toward ' + n(target) + ' lb</small>' + bar('Weight goal', weightProgress, 100))) +
-    section('Daily hit list · ' + consistency(state, selected) + '%', hitList(state, selected).map(habitMarkup).join('') +
-    '<small>Calories count within 5% of target. Planned rest completes the training habit.</small>') +
-    checkinCard() +
-    section('Quick meal logging', foodForm()) + calendar();
+  const calories = totals(day).calories;
+  const habits = hitList(state, selected);
+  const done = habits.filter(habit => habit.done).length;
+  return section('Food today', '<p class="stat">' + n(calories) + ' calories logged</p><p class="muted">' +
+    n(Math.abs(goal - calories)) + (calories > goal ? ' calories over your goal' : ' calories left') +
+    '</p><div class="actions">' + action('Log food', 'page', 'Nutrition', 'class="primary"') + '</div>') +
+    waterCard(day) +
+    panel('daily-goals', 'Daily goals', section('Steps', '<p><strong>' + n(day.steps) + ' of ' +
+      n(state.profile.steps) + ' steps</strong></p>' + bar('Steps', day.steps, state.profile.steps) + '<div>' +
+      action('Log steps', 'page', 'Training') + '</div>') +
+      section('Workout', trainingButtons(day) + '<p class="muted">' + workoutCount(selected) + ' of ' +
+        state.profile.workouts + ' workouts this week</p>') +
+      section('Today’s checklist', habits.map(habitMarkup).join('')), done + ' of ' + habits.length + ' done') +
+    panel('today-calendar', 'Calendar', calendar()) +
+    panel('today-checkin', 'Weekly check-in', checkinCard(), state.checkins[checkinDate()] ? 'Saved' :
+      dateLabel(nextCheckin(selected, state.profile.checkin), { weekday: 'short', month: 'short', day: 'numeric' }));
 }
 function prepNutrition(sum) {
   return macros.map(key => n(sum[key]) + ' ' + fields[key][1] +
@@ -228,7 +233,7 @@ function prepCard() {
         action('Log one container', 'container', recipe.id, containersLeft ? '' : 'disabled') +
         submit('Log custom portion') + '</div></form>' : '') + '</div>';
   }).join('');
-  return section('Meal prep', '<details><summary>Calculate and save a batch</summary><form class="stack" data-form="recipe">' +
+  return section('Meal prep', '<details data-panel="recipe-editor"' + (openPanels.has('recipe-editor') ? ' open' : '') + '><summary>Calculate and save a batch</summary><form class="stack" data-form="recipe">' +
     input('Recipe name', 'recipeName', '', 'required maxlength="100"') +
     '<p class="muted">Enter each ingredient’s weight and the nutrition per 100 g from its label.</p>' +
     '<div class="stack" data-ingredients>' + ingredientRow() + '</div><div>' + action('Add ingredient', 'add-ingredient') +
@@ -297,7 +302,7 @@ function checkinCard() {
   const upcoming = nextCheckin(selected, state.profile.checkin);
   return section('Weekly check-in', '<p>' + dateLabel(date) + (entry ? ' · Saved' : '') + '</p>' +
     (upcoming !== date ? '<p class="muted">Next: ' + dateLabel(upcoming) + '</p>' : '') +
-    '<details' + (date === selected && !entry ? ' open' : '') + '><summary>Check-in and weekly report</summary>' +
+    '<details data-panel="checkin-form"' + (openPanels.has('checkin-form') ? ' open' : '') + '><summary>Check-in and weekly report</summary>' +
     '<form class="stack" data-form="checkin"><div class="form-grid">' +
     numeric('Morning weight (lb)', 'weight', entry?.weight ?? state.days[date]?.weight, .01) +
     ratings.map(key => numeric(ratingLabels[key] + ' (1–5)', key, entry?.[key] ?? '', 1, 5, 1)).join('') +
@@ -313,15 +318,21 @@ function foodSearch() {
     submit('Search USDA') + '</div><div id="usda-results" role="status"></div></form>');
 }
 function nutrition(day) {
-  return section('Daily totals', '<p><strong>' + n(totals(day).calories) + ' kcal</strong> · ' +
-    remaining(totals(day).calories, state.profile.calories, 'kcal') + '</p>' + macroSummary(totals(day))) +
-    section(editing ? 'Edit food' : 'Log a food', foodForm(day.foods.find(food => food.id === editing))) +
-    meals.map(meal => section(meal, day.foods.filter(food => food.meal === meal).map(food =>
+  const sum = totals(day);
+  const diary = meals.map(meal => [meal, day.foods.filter(food => food.meal === meal)]).filter(([, foods]) => foods.length)
+    .map(([meal, foods]) => '<h3>' + meal + '</h3>' + foods.map(food =>
       '<div class="item row"><div><strong>' + safe(food.name) + '</strong><br><small>' + n(food.calories) + ' kcal · ' +
       n(food.protein) + ' P · ' + n(food.carbs) + ' C · ' + n(food.fat) + ' F' +
       (food.prep ? ' · ' + n(food.prep.grams) + ' g prepared' : '') + '</small></div><div class="actions">' +
-      action('Edit', 'edit', food.id) + action('Delete', 'delete', food.id) + '</div></div>').join('') ||
-      '<p class="muted">No entries yet.</p>')).join('') + prepCard() + mealLibrary(day) + mealPlan() + foodSearch();
+      action('Edit', 'edit', food.id) + action('Delete', 'delete', food.id) + '</div></div>').join('')).join('');
+  return section(editing ? 'Edit food' : 'Log a food', foodForm(day.foods.find(food => food.id === editing))) +
+    section('Food diary', diary || '<p class="muted">No food logged for this day.</p>') +
+    panel('nutrition-totals', 'Nutrition totals', section('Daily totals', '<p><strong>' + n(sum.calories) +
+      ' kcal</strong> · ' + remaining(sum.calories, state.profile.calories, 'kcal') + '</p>' + macroSummary(sum))) +
+    panel('meal-prep', 'Meal prep', prepCard()) +
+    panel('saved-meals', 'Saved and recent meals', mealLibrary(day)) +
+    panel('meal-plan', 'Meal plan', mealPlan()) +
+    panel('food-search', 'Advanced: food database search', foodSearch());
 }
 function trainingButtons(day) {
   return '<div class="actions">' + [['done', 'Workout done'], ['rest', 'Planned rest'], ['', 'Clear']].map(([value, label]) =>
@@ -528,6 +539,10 @@ function profile() {
     '<label>Import personal settings (keeps logs)<input type="file" id="settings" accept=".json,application/json"></label></div>');
 }
 function render() {
+  for (const detail of app.querySelectorAll('details[data-panel]')) {
+    if (detail.open) openPanels.add(detail.dataset.panel);
+    else openPanels.delete(detail.dataset.panel);
+  }
   const focused = document.activeElement;
   const focusAction = focused?.dataset.action;
   const focusValue = focused?.dataset.value;
