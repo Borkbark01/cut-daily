@@ -792,6 +792,8 @@ function challengeScene() {
       '<div class="actions">' + action('Delete challenge', 'challenge-delete', '', 'class="danger"') + '</div>');
 }
 
+// Never include sign-in parameters, shared tokens or local logs.
+const appLink = new URL('./', location.href).href;
 function profile() {
   const p = state.profile;
   const goals = Object.entries(fields).map(([key, [label, unit, fallback]]) =>
@@ -818,6 +820,10 @@ function profile() {
       hitList(state, dateKey(), true).filter(g => builtinGoals.includes(g.id)).map(g =>
         '<div class="item row"><strong>' + safe(g.label) + '</strong>' +
         action(state.hiddenGoals.includes(g.id) ? 'Restore' : 'Remove', 'toggle-goal', g.id) + '</div>').join(''))) +
+    panel('share-link','Share app','<p>Send the app link only. Your meals, photos and other logs stay on this device. The link does not grant access or sync data.</p>' +
+      '<label>App link<input id="app-link" readonly value="' + safe(appLink) + '"></label><div class="actions">' +
+      (navigator.share ? action('Share link','share-app','','class="primary"') : '') +
+      action('Copy link','copy-app') + '</div>') +
     panel('partner-tools','Partner sync','<div id="partner-area">' + partnerCard() + '</div>') +
     panel('local-backups','Backup and restore',section('Local data', '<p>Keep a backup. Clearing browser data or losing this device can erase your entries. Backups contain personal information.</p>' +
     '<div class="stack">' + action('Export backup', 'export') +
@@ -876,6 +882,24 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 const actions = {
+  async 'copy-app'() {
+    try {
+      await navigator.clipboard.writeText(appLink);
+      notify('App link copied. No personal entries included.');
+    } catch {
+      const field = document.getElementById('app-link');
+      field.focus();
+      field.select();
+      notify('Copy the selected link.');
+    }
+  },
+  async 'share-app'() {
+    try { await navigator.share({title:'Cut / Daily', url:appLink}); }
+    catch (error) {
+      if (error.name !== 'AbortError') notify('Sharing unavailable. Tap Copy link instead.');
+    }
+  },
+  'reload-app'() { location.reload(); },
   async 'copy-format'() {
     try { await navigator.clipboard.writeText(importPrompt); notify('Instructions copied. Paste them into your chat.'); }
     catch { prompt('Copy these instructions for ChatGPT',importPrompt); }
@@ -1523,6 +1547,24 @@ applyTheme();
 render();
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Offline setup failed:', error));
+  const workers = navigator.serviceWorker;
+  let controlled = Boolean(workers.controller);
+  workers.addEventListener('controllerchange', () => {
+    if (controlled && !document.getElementById('update-ready')) {
+      const banner = document.createElement('aside');
+      banner.id = 'update-ready';
+      banner.className = 'top';
+      banner.setAttribute('role','status');
+      banner.innerHTML = '<small>Update ready. Save any unfinished entries first.</small>' + action('Refresh','reload-app');
+      app.before(banner);
+    }
+    controlled = true;
+  });
+  workers.register('./sw.js', {updateViaCache:'none'}).then(registration => {
+    const check = () => {
+      if (navigator.onLine && !document.hidden) registration.update().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
+  }).catch(error => console.warn('Offline setup failed:', error));
 }
-

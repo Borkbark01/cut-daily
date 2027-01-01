@@ -1,6 +1,6 @@
 // Bump the revision when any precached asset changes.
 const prefix = 'cut-daily-shell-';
-const revision = prefix + '12';
+const revision = prefix + '13';
 const shell = ['./', './index.html', './style.css', './app.mjs', './model.mjs', './challenge.mjs', './partner.mjs', './foods.mjs',
   './manifest.webmanifest', './icons/cut-180.png', './icons/cut-192.png', './icons/cut-512.png'];
 const scope = new URL(self.registration.scope);
@@ -23,6 +23,16 @@ self.addEventListener('fetch', event => {
   const path = './' + url.pathname.slice(scope.pathname.length);
   if (!shell.includes(path)) return;
   const asset = new URL(path, scope);
-  event.respondWith(caches.open(revision).then(async cache => (await cache.match(asset)) ?? fetch(event.request)));
+  // Check the server on each launch. Keep the installed shell intact for offline use.
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(event.request, {cache:'no-store'});
+      if (response.status < 500) return response;
+      return (await caches.match(asset, {cacheName:revision})) || response;
+    } catch (error) {
+      const offline = await caches.match(asset, {cacheName:revision});
+      if (offline) return offline;
+      throw error;
+    }
+  })());
 });
-

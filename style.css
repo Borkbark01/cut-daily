@@ -98,3 +98,6 @@ button.remove-food{background:#ffabab;color:#351010;border-color:#ffabab}
 #date-menu .calendar [aria-current=date]{border-color:var(--lime)}
 #date-menu .calendar [aria-pressed=true]{background:var(--lime);color:var(--on-accent);font-weight:750}
 #date-menu .future-day{font-size:.94rem;opacity:.55}
+#update-ready{gap:10px;background:var(--panel);padding-block:10px}
+#update-ready button{flex-shrink:0}
+#app-link{margin-bottom:10px;font-size:16px}
