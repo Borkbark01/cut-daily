@@ -201,7 +201,8 @@ function today(day) {
   const sum=totals(day), p=state.profile, list=hitList(state,selected);
   const cards={
     food:()=>section('Meals','<div class="row"><strong class="stat">'+n(sum.calories)+' kcal</strong>'+action('Log food','page','Nutrition','class="primary"')+'</div>'+
-      bar('Calories',sum.calories,p.calories)+'<div class="row"><small>'+remaining(sum.calories,p.calories,'kcal')+'</small><small>'+day.foods.length+' logged</small></div>'),
+      bar('Calories',sum.calories,p.calories)+'<div class="row"><small>'+remaining(sum.calories,p.calories,'kcal')+'</small><small>'+day.foods.length+' logged</small></div>'+
+      panel('today-foods','What I ate',foodDiary(day))),
     macros:()=>section('Macros',macroSummary(sum)),
     water:()=>waterCard(day),
     steps:()=>section('Steps','<div class="row"><strong>'+n(day.steps)+' / '+n(p.steps)+'</strong>'+action('Update','edit-steps')+'</div>'+bar('Steps',day.steps,p.steps)+
@@ -406,16 +407,22 @@ function reviewFoodLog(form) {
   review.scrollIntoView({block:'nearest'});
 }
 
-function nutrition(day) {
-  const sum = totals(day);
+function foodActions(id) {
+  return (page === 'Nutrition' ? action('Edit', 'edit', id) : '') + action('Delete', 'delete', id);
+}
+function foodDiary(day) {
   const diary = meals.map(meal => [meal, day.foods.filter(food => food.meal === meal)]).filter(([, foods]) => foods.length)
     .map(([meal, foods]) => '<h3>' + meal + '</h3>' + foods.map(food =>
       '<div class="item row"><div><strong>' + safe(food.name) + '</strong><br><small>' + n(food.calories) + ' kcal · ' +
       n(food.protein) + ' P · ' + n(food.carbs) + ' C · ' + n(food.fat) + ' F' +
       (food.prep ? ' · ' + n(food.prep.grams) + ' g prepared' : '') + '</small></div><div class="actions">' +
-      action('Edit', 'edit', food.id) + action('Delete', 'delete', food.id) + '</div></div>').join('')).join('');
+      foodActions(food.id) + '</div></div>').join('')).join('');
+  return diary || '<p class="muted">No food logged for this day.</p>';
+}
+function nutrition(day) {
+  const sum = totals(day);
   return (editing ? '' : importPanel()) + section(editing ? 'Edit food' : 'Log a food', foodForm(day.foods.find(food => food.id === editing))) +
-    section('Food diary', diary || '<p class="muted">No food logged for this day.</p>') +
+    section('Food diary', foodDiary(day)) +
     panel('nutrition-totals', 'Nutrition totals', section('Daily totals', '<p><strong>' + n(sum.calories) +
       ' kcal</strong> · ' + remaining(sum.calories, state.profile.calories, 'kcal') + '</p>' + macroSummary(sum))) +
     (layout.extras.includes('prep') ? panel('meal-prep', 'Meal prep', prepCard()) : '') +
@@ -890,11 +897,26 @@ const actions = {
     app.querySelector('[name="name"]').focus();
   },
   cancel() { editing = null; render(); },
-  delete(value) {
-    if (confirm('Delete this food entry?')) {
+  delete(value, button) {
+    const group = button.parentElement;
+    group.innerHTML = '<strong>Delete this entry?</strong>' + action('Cancel', 'keep-food', value) +
+      action('Confirm delete', 'remove-food', value, 'class="remove-food"');
+    group.querySelector('button').focus({preventScroll:true});
+  },
+  'keep-food'(value, button) {
+    const group = button.parentElement;
+    group.innerHTML = foodActions(value);
+    group.querySelector('[data-action="delete"]').focus({preventScroll:true});
+  },
+  'remove-food'(value) {
+    const original = state.days[selected]?.foods.find(food => food.id === value);
+    editDay(day => {
+      const index = day.foods.findIndex(food => food.id === value);
+      if (index < 0 || JSON.stringify(day.foods[index]) !== JSON.stringify(original))
+        throw Error('Diary changed. Reload before deleting.');
+      day.foods.splice(index, 1);
       if (editing === value) editing = null;
-      editDay(day => { day.foods = day.foods.filter(food => food.id !== value); }, 'Food deleted.');
-    }
+    }, 'Food deleted.');
   },
   'delete-habit'(value) {
     const habit = state.habits.find(h => h.id === value);

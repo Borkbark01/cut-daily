@@ -80,3 +80,5 @@ nav.six-tabs button span{display:none}
 @media(max-width:390px){.large .form-grid{grid-template-columns:1fr}}
 
 [data-review] form{margin-top:16px}[data-review] .check{gap:10px}[data-review] input{flex:none}[data-review] span{min-width:0;overflow-wrap:anywhere}[data-review] output{line-height:1.7;font-size:.95rem}[data-form="paste-food"] textarea{font-size:16px}
+
+button.remove-food{background:#ffabab;color:#351010;border-color:#ffabab}
