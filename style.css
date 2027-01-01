@@ -78,3 +78,5 @@ nav.six-tabs button{font-size:.8rem;max-width:none}
 nav.six-tabs button span{display:none}
 @media(min-width:520px){nav.six-tabs{display:flex}nav.six-tabs button span{display:block}}
 @media(max-width:390px){.large .form-grid{grid-template-columns:1fr}}
+
+[data-review] form{margin-top:16px}[data-review] .check{gap:10px}[data-review] input{flex:none}[data-review] span{min-width:0;overflow-wrap:anywhere}[data-review] output{line-height:1.7;font-size:.95rem}[data-form="paste-food"] textarea{font-size:16px}

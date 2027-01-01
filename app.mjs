@@ -1,7 +1,7 @@
 import { DURATION, statFields, hobbies, challengeShift, challengeIndex, challengeEnd, withinChallenge, emptyChallengeDay, newChallenge, weekProgress, dailyChallengeGoals, deleteChallenge } from './challenge.mjs';
 import { searchUsda } from './foods.mjs';
 import { invitePartner, acceptPartner, partnerSummary, partnerConfig, restorePartnerSession, storePartnerSession, signInPartner, renewPartner, loadPartnerPair, syncPartner, clearPartner } from './partner.mjs';
-import { deleteHabit, builtinGoals, KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe, ratings, foodSnapshot, recentFoods, previousMeal, weekReport, parseStepImport } from './model.mjs';
+import { parseFoodLog, duplicateFood, deleteHabit, builtinGoals, KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe, ratings, foodSnapshot, recentFoods, previousMeal, weekReport, parseStepImport } from './model.mjs';
 
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
@@ -357,6 +357,55 @@ function foodSearch() {
     '</div><small>Search sends the query and key to USDA. Results use nutrition per 100 g.</small><div>' +
     submit('Search USDA') + '</div><div id="usda-results" role="status"></div></form>');
 }
+function importPanel() {
+  return panel('paste-food','Paste from ChatGPT',section('Import meals',
+    '<form data-form="paste-food" class="stack"><label>One food per line<textarea name="log" maxlength="12000" rows="4" required placeholder="Lunch | Chicken bowl | 500 | 45 | 53 | 12"></textarea></label>'+
+    '<small>Meal | Food | Calories | Protein (g) | Carbs (g) | Fat (g)</small>' +
+    '<div class="actions">'+action('Copy instructions for ChatGPT','copy-format')+submit('Review entries')+'</div>'+
+    '<output role="status"></output></form><div data-review></div>'));
+}
+const importPrompt = 'Format the new foods I just described for Cut / Daily. Estimate nutrition for the portions eaten, flag uncertainties outside the code block, and ask about missing portions when needed. Return one plain code block, one line per food or meal: Breakfast, Lunch, Dinner or Snack | food name | kcal | protein g | carbs g | fat g. Choose one meal category per line. Use numbers only for the last four fields. No headings, totals, bullets, or duplicate ingredients for a meal already included. Only include new entries for one day.';
+function reviewFoodLog(form) {
+  const target=form.nextElementSibling;
+  target.replaceChildren();
+  const items=parseFoodLog(form.elements.log.value);
+  const date=selected, original=state.days[date]?.foods ?? [];
+  const review=document.createElement('form');
+  review.className='stack';
+  review.innerHTML='<h3>'+safe(dateLabel(date,{month:'long',day:'numeric',year:'numeric'}))+'</h3>'+
+    items.map((food,i)=>{
+      const duplicate=duplicateFood(original,food)||duplicateFood(items.slice(0,i),food);
+      return '<label class="check item"><input type="checkbox" '+checked(!duplicate)+'><span><strong>'+safe(food.name)+'</strong> · '+food.meal+
+        '<br><small>'+safe(prepNutrition(food))+'</small>'+(duplicate?'<br><strong>Possible duplicate · skipped by default</strong>':'')+'</span></label>';
+    }).join('')+'<output aria-live="polite"></output><button class="primary" type="submit"></button>';
+  target.append(review);
+  const boxes=[...review.querySelectorAll('input')], button=review.querySelector('button');
+  const chosen=()=>items.filter((_,i)=>boxes[i].checked);
+  function update() {
+    const rows=chosen(), sum=totals({foods:[...original,...rows]});
+    review.querySelector('output').textContent='Adding '+prepNutrition(totals({foods:rows}))+'\n\nDay after import\n'+
+      macros.map(key=>fields[key][0]+' '+n(sum[key])+' '+fields[key][1]+' · '+remaining(sum[key],state.profile[key],fields[key][1])).join('\n');
+    button.disabled=!rows.length;
+    button.textContent='Add '+rows.length+(rows.length===1?' entry':' entries');
+  }
+  review.onchange=update;
+  review.onsubmit=event=>{
+    event.preventDefault();
+    if(!review.isConnected || selected!==date || !chosen().length) return;
+    try {
+      const rows=chosen();
+      commit(next=>{
+        const day=next.days[date]??=emptyDay();
+        if(JSON.stringify(day.foods)!==JSON.stringify(original)) throw Error('Diary changed. Review entries again.');
+        day.foods.push(...rows.map(food=>({...food,id:makeId()})));
+      },'Added '+rows.length+(rows.length===1?' entry':' entries')+' to '+dateLabel(date)+'.');
+      app.querySelector('[data-panel="paste-food"]').open=false;
+    } catch(error) {notify(error.message);}
+  };
+  update();
+  review.scrollIntoView({block:'nearest'});
+}
+
 function nutrition(day) {
   const sum = totals(day);
   const diary = meals.map(meal => [meal, day.foods.filter(food => food.meal === meal)]).filter(([, foods]) => foods.length)
@@ -365,7 +414,7 @@ function nutrition(day) {
       n(food.protein) + ' P · ' + n(food.carbs) + ' C · ' + n(food.fat) + ' F' +
       (food.prep ? ' · ' + n(food.prep.grams) + ' g prepared' : '') + '</small></div><div class="actions">' +
       action('Edit', 'edit', food.id) + action('Delete', 'delete', food.id) + '</div></div>').join('')).join('');
-  return section(editing ? 'Edit food' : 'Log a food', foodForm(day.foods.find(food => food.id === editing))) +
+  return (editing ? '' : importPanel()) + section(editing ? 'Edit food' : 'Log a food', foodForm(day.foods.find(food => food.id === editing))) +
     section('Food diary', diary || '<p class="muted">No food logged for this day.</p>') +
     panel('nutrition-totals', 'Nutrition totals', section('Daily totals', '<p><strong>' + n(sum.calories) +
       ' kcal</strong> · ' + remaining(sum.calories, state.profile.calories, 'kcal') + '</p>' + macroSummary(sum))) +
@@ -764,6 +813,10 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 const actions = {
+  async 'copy-format'() {
+    try { await navigator.clipboard.writeText(importPrompt); notify('Instructions copied. Paste them into your chat.'); }
+    catch { prompt('Copy these instructions for ChatGPT',importPrompt); }
+  },
   customize(){ actions.page('Profile'); },
   'edit-steps'(){ quickSteps=!quickSteps;render();if(quickSteps)app.querySelector('[name="steps"]')?.select(); },
   'layout-preset'(value){
@@ -967,6 +1020,11 @@ function addFoodSnapshots(day, foods, meal) {
   day.foods.push(...foods.map(food => ({ ...foodSnapshot(food), id: makeId(), meal })));
 }
 const forms = {
+  'paste-food'(_,form) {
+    const status=form.querySelector('output');
+    status.textContent='';
+    try { reviewFoodLog(form); } catch(e){ status.textContent=e.message; }
+  },
   'quick-steps'(data){ quickSteps=false; editDay(day=>{day.steps=Number(data.steps);},'Steps saved.'); },
   'challenge-start'(data) {
     if (state.challenge) throw Error('A challenge already exists.');
@@ -1209,6 +1267,10 @@ const forms = {
   'habit-value': (data, form) => editDay(day => { day.habits[form.dataset.id] = Number(data.amount); }, 'Habit total saved.')
 };
 document.addEventListener('input', event => {
+  if (event.target.name==='log' && event.target.form?.dataset.form==='paste-food') {
+    event.target.form.nextElementSibling.replaceChildren();
+    event.target.form.querySelector('output').textContent='';
+  }
   const form = event.target.closest('form[data-form="recipe"]');
   if (form) updateRecipePreview(form);
   const portion = event.target.closest('form[data-form="portion"]');

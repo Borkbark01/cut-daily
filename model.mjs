@@ -268,3 +268,31 @@ export function save(storage, state) {
   storage.setItem(KEY, JSON.stringify(readBackup(state)));
 }
 
+
+// One food per line. Never infer missing macros or import a summary row.
+export function parseFoodLog(text) {
+  if (typeof text !== 'string' || text.length > 12000) throw Error('Paste up to 12,000 characters.');
+  const lines = text.trim().replace(/^```(?:text)?[ \t]*\r?\n/i,'').replace(/\r?\n```$/,'').split(/\r?\n/).filter(line=>line.trim());
+  if (!lines.length || lines.length > 50) throw Error('Paste between 1 and 50 food entries.');
+  return lines.map((line,index)=>{
+    const parts = line.trim().replace(/^\||\|$/g,'').split('|').map(part=>part.trim());
+    const [category,name,...amounts] = parts;
+    const meal = meals.find(m=>m.toLowerCase()===category.toLowerCase());
+    const fail = msg => { throw Error('Line '+(index+1)+': '+msg); };
+    if (!meal || parts.length!==6) fail('Use Breakfast, Lunch, Dinner or Snack, then food name, calories, protein, carbs and fat separated by |.');
+    if (!name || name.length>100 || /^(?:daily |day |meal |grand )?totals?\b|^remaining\b/i.test(name)) fail('Use a food name up to 100 characters. Omit totals.');
+    const food={meal,name};
+    amounts.forEach((amount,i)=>{
+      const raw=amount.replace(i===0 ? /\s*(?:kcal|cal|calories)$/i : /\s*g$/i,'');
+      if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?$/.test(raw)) fail('Check '+macros[i]+'. Enter a nonnegative number.');
+      const value=Number(raw.replaceAll(',',''));
+      if (value>(i===0?30000:5000)) fail('Check the portion and units for '+macros[i]+'.');
+      food[macros[i]]=value;
+    });
+    return food;
+  });
+}
+export function duplicateFood(foods, item) {
+  return foods.some(f=>f.meal===item.meal && f.name.trim().toLowerCase()===item.name.toLowerCase()
+    && macros.every(key=>f[key]===item[key]));
+}

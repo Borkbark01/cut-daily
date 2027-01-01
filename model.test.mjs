@@ -254,3 +254,19 @@ test('two sample accounts use a six-digit code and sharing needs an active pair'
   assert.equal(await loadPartnerPair(a),'sample');
   assert.equal(await loadPartnerPair(b),'sample');
 });
+
+import {parseFoodLog,duplicateFood} from './model.mjs';
+test('pasted meals preserve portions, totals, decimals and existing diary items',()=>{
+  const rows=parseFoodLog('lunch | Bowl | 500 kcal | 45 g | 53 | 12\r\nSnack | Yogurt | 120 | 15 | 13.5 | 0.5');
+  assert.deepEqual(totals({foods:rows}),{calories:620,protein:60,carbs:66.5,fat:12.5});
+  assert.equal(duplicateFood(rows,{...rows[0],name:'BOWL'}),true);
+  assert.equal(duplicateFood(rows,{...rows[0],meal:'Dinner'}),false);
+  assert.equal(parseFoodLog('Dinner | Plate | 1,020 | 80 | 85 | 40')[0].calories,1020);
+  const state=fresh(), storage=memory();
+  state.days['2027-01-01']={...emptyDay(),foods:rows.map(row=>({...row,id:randomUUID()}))};
+  save(storage,state);
+  assert.deepEqual(load(storage),state);
+});
+test('reject incomplete, negative, summary and mixed-invalid imports',()=>{
+  for(const bad of ['', 'Lunch | Bowl | 200 | 20 | 30', 'Dinner | Test | 1 | -5 | 1 | 0','Snack | Total | 120 | 10 | 20 | 0','Lunch | Bowl | 200 | 20 | 30 | 1\ninvalid']) assert.throws(()=>parseFoodLog(bad));
+});
