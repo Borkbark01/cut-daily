@@ -1,8 +1,8 @@
 // Bump the revision when any precached asset changes.
 const prefix = 'cut-daily-shell-';
-const revision = prefix + '10';
+const revision = prefix + '11';
 const shell = ['./', './index.html', './style.css', './app.mjs', './model.mjs', './challenge.mjs', './partner.mjs', './foods.mjs',
-  './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
+  './manifest.webmanifest', './icons/cut-180.png', './icons/cut-192.png', './icons/cut-512.png'];
 const scope = new URL(self.registration.scope);
 
 self.addEventListener('install', event => {
