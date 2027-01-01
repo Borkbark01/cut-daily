@@ -1,6 +1,6 @@
 import { DURATION, statFields, hobbies, challengeShift, challengeIndex, challengeEnd, withinChallenge, emptyChallengeDay, newChallenge, weekProgress, dailyChallengeGoals, deleteChallenge } from './challenge.mjs';
 import { searchUsda } from './foods.mjs';
-import { partnerSummary, partnerConfig, restorePartnerSession, storePartnerSession, signInPartner, renewPartner, loadPartnerPair, syncPartner, clearPartner } from './partner.mjs';
+import { invitePartner, acceptPartner, partnerSummary, partnerConfig, restorePartnerSession, storePartnerSession, signInPartner, renewPartner, loadPartnerPair, syncPartner, clearPartner } from './partner.mjs';
 import { deleteHabit, builtinGoals, KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe, ratings, foodSnapshot, recentFoods, previousMeal, weekReport, parseStepImport } from './model.mjs';
 
 const app = document.querySelector('#app');
@@ -22,6 +22,8 @@ let storageError = '';
 let state = initialize();
 let partnerSession = restorePartnerSession(sessionStorage);
 let sharedRows = [];
+let paired = false;
+let invitation = '';
 let partnerStatus = '';
 let sharing = false;
 let syncInProgress = false;
@@ -468,6 +470,17 @@ function partnerCard() {
       input('Password', 'password', '', 'type="password" autocomplete="current-password" required') +
       '<div>' + submit('Sign in') + '</div></form>');
   }
+  if (!paired) return section('Connect with your partner',
+    '<p>Both people need verified accounts in the same Supabase project.</p>' +
+    '<form class="stack" data-form="invite-person">' +
+    input('Partner email', 'email', '', 'type="email" required maxlength="254"') +
+    submit('Generate six-digit code') + '</form>' +
+    (invitation ? '<p>Share this code privately. It expires in 10 minutes.</p><output class="stat">' + safe(invitation) + '</output>' : '') +
+    '<hr><form class="stack" data-form="join-partner">' +
+    input('Email of the person who invited you','email','','type="email" required maxlength="254"') +
+    input('Invitation code','code','','inputmode="numeric" required pattern="[0-9]{6}" maxlength="6"') +
+    submit('Accept invitation') + '</form><p id="partner-status" role="status">' + safe(partnerStatus) + '</p>' +
+    '<div class="actions">' + action('Check connection','sync-partner') + action('Sign out','partner-logout') + '</div>');
   const your = partnerSummary(state, dateKey());
   const other = sharedRows.find(row => row.user_id !== partnerSession.userId);
   const summary = row => row ? '<p>' + n(row.habit_rate) + '% habit completion</p><p>' +
@@ -495,6 +508,15 @@ async function refreshPartner() {
     storePartnerSession(sessionStorage, session);
     const pair = await loadPartnerPair(session);
     if (partnerSession !== session) return;
+    if (!pair) {
+      sharing = false;
+      if (paired) { paired = false; sharedRows = []; render(); }
+      const status = app.querySelector('#partner-status');
+      if (status) status.textContent = 'Waiting for a partner.';
+      return;
+    }
+    paired = true;
+    invitation = '';
     const rows = await syncPartner(session, pair, partnerSummary(state, dateKey()), sharing);
     if (partnerSession !== session) return;
     sharedRows = rows;
@@ -814,6 +836,8 @@ const actions = {
   'partner-logout'() {
     storePartnerSession(sessionStorage, null);
     partnerSession = null;
+    paired = false;
+    invitation = '';
     sharedRows = [];
     sharing = false;
     partnerStatus = '';
@@ -991,13 +1015,25 @@ const forms = {
       button.disabled = false;
     }
   },
+  async 'invite-person'(data) {
+    const original = partnerSession;
+    const code = await invitePartner(original, data.email);
+    if (partnerSession !== original) return;
+    invitation = code;
+    render();
+  },
+  async 'join-partner'(data) {
+    const original = partnerSession;
+    await acceptPartner(original, data.email, data.code);
+    if (partnerSession === original) await refreshPartner();
+  },
   async 'partner-login'(data, form) {
     const button = form.querySelector('button[type="submit"], button.primary');
     button.disabled = true;
     try {
       const configuration = partnerConfig(data.url.trim(), data.key.trim());
       const session = await signInPartner(configuration, data.email.trim(), data.password);
-      await loadPartnerPair(session);
+      paired = Boolean(await loadPartnerPair(session));
       storePartnerSession(sessionStorage, session);
       partnerSession = session;
       render();

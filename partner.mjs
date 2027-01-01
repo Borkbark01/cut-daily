@@ -76,10 +76,12 @@ export async function renewPartner(session) {
 }
 export async function loadPartnerPair(session) {
   const pairs = await request(session, '/rest/v1/partner_pairs?select=id&limit=2');
+  if (pairs.length === 0) return null;
   if (pairs.length !== 1) throw Error('Your project must have exactly one pairing for this account.');
   return pairs[0].id;
 }
 export async function syncPartner(session, pair, summary, publish) {
+  if (!pair) throw Error('Connect to a partner first.');
   if (publish) {
     await request(session, '/rest/v1/partner_summaries?on_conflict=pair_id,user_id,week_start', {
       method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal',
@@ -90,7 +92,23 @@ export async function syncPartner(session, pair, summary, publish) {
     '&pair_id=eq.' + encodeURIComponent(pair) + '&week_start=eq.' + encodeURIComponent(summary.week_start));
 }
 export async function clearPartner(session, pair) {
+  if (!pair) throw Error('Connect to a partner first.');
   return request(session, '/rest/v1/partner_summaries?pair_id=eq.' + encodeURIComponent(pair) +
     '&user_id=eq.' + encodeURIComponent(session.userId), { method: 'DELETE', prefer: 'return=minimal' });
 }
 
+
+export async function invitePartner(session, email) {
+  const code = await request(session, '/rest/v1/rpc/invite_partner', {
+    method: 'POST', body: { recipient_email: email.trim() }
+  });
+  if (typeof code !== 'string' || !/^[0-9]{6}$/.test(code)) throw Error('Could not create an invitation.');
+  return code;
+}
+export async function acceptPartner(session, email, code) {
+  if (!/^[0-9]{6}$/.test(code)) throw Error('Enter all six digits.');
+  const accepted = await request(session, '/rest/v1/rpc/accept_partner', {
+    method: 'POST', body: { inviter_email: email.trim(), invitation_code: code }
+  });
+  if (accepted !== true) throw Error('Check the email and code or ask for a new invitation.');
+}

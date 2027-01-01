@@ -27,7 +27,7 @@ In **Nutrition → Meal prep**, enter ingredients in grams with nutrition per 10
 Partner sync needs a Supabase project and two provisioned accounts. It is optional and separate from the local app:
 
 1. Create the two users under the project's Authentication settings. Use each person's own email and password and keep signups closed for a private installation.
-2. Run [partner.sql](supabase/partner.sql) in the SQL editor. Insert a single row in `public.partner_pairs` with the two Auth user UUIDs as `first_user` and `second_user`.
+2. Run [partner.sql](supabase/partner.sql) in the SQL editor. Then run [invitations.sql](supabase/invitations.sql). Use two verified accounts. Under Profile, one person generates a code for the other person’s email. The recipient enters the sender’s email and code within ten minutes. Each account opts into sharing separately. Only weekly summaries are shared.
 3. Each person opens **Profile → Partner sync** and enters the project URL, the project's **publishable** key, and their own sign-in. Use a self-owned project. Keep service role keys private.
 4. Each person presses **Start sharing**. The current weekly summary refreshes while the app is open, including after reconnecting. Sharing pauses when you sign out or reload and can be re-enabled from Profile. Use **Delete my shared summaries** to remove earlier published totals.
 

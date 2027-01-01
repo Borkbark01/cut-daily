@@ -224,3 +224,33 @@ test('v5 migration, hiding all checklist goals and restoring steps preserve raw 
   assert.equal(consistency(readBackup(state),key),100);
   assert.throws(()=>readBackup({...state,hiddenGoals:['bogus']}));
 });
+
+import { invitePartner, acceptPartner, loadPartnerPair, syncPartner } from './partner.mjs';
+test('two sample accounts use a six-digit code and sharing needs an active pair', async t => {
+  const config = {url:'https://example.supabase.co',key:'fixture'};
+  const a = {...config,access_token:'test-a'}, b = {...config,access_token:'test-b'};
+  let paired = false;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    const data = JSON.parse(options.body ?? '{}');
+    if (url.endsWith('/invite_partner')) {
+      assert.equal(options.headers.Authorization,'Bearer test-a');
+      assert.equal(data.recipient_email,'b@example.org');
+      return Response.json('012345');
+    }
+    if (url.endsWith('/accept_partner')) {
+      assert.equal(options.headers.Authorization,'Bearer test-b');
+      paired = data.inviter_email==='a@example.org' && data.invitation_code==='012345';
+      return Response.json(paired);
+    }
+    assert.match(url,/partner_pairs/);
+    return Response.json(paired ? [{id:'sample'}] : []);
+  });
+  assert.equal(await loadPartnerPair(a),null);
+  await assert.rejects(syncPartner(a,null,{},true),/Connect/);
+  const code = await invitePartner(a,'b@example.org');
+  await assert.rejects(acceptPartner(b,'a@example.org','12345'),/six/);
+  await assert.rejects(acceptPartner(b,'a@example.org','000000'),/Check/);
+  await acceptPartner(b,'a@example.org',code);
+  assert.equal(await loadPartnerPair(a),'sample');
+  assert.equal(await loadPartnerPair(b),'sample');
+});
