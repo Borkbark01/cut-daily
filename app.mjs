@@ -112,7 +112,7 @@ function foodForm(food = {}) {
     macros.map(key => numeric(fields[key][0] + ' (' + fields[key][1] + ')', key, food[key] ?? '')).join('') +
     '</div><div class="actions">' + submit(food.id ? 'Save changes' : 'Log food') +
     (food.id ? action('Cancel', 'cancel') : '') + '</div>' +
-    panel('barcode', 'Barcode options', '<div class="stack">' + barcode + '</div>') + '</form>';
+    (layout.extras.includes('barcode') ? panel('barcode', 'Barcode options', '<div class="stack">' + barcode + '</div>') : input('', 'barcode',food.barcode,'type="hidden"')) + '</form>';
 }
 function waterCard(day) {
   const current = waterTotal(day);
@@ -159,25 +159,60 @@ function calendar() {
         ' ' + (hasLog ? score : 'no entries')) + '" aria-pressed="' + (date === selected) + '"');
     }).join('') + '</div>');
 }
-function today(day) {
-  const goal = state.profile.calories;
-  const calories = totals(day).calories;
-  const habits = hitList(state, selected);
-  const done = habits.filter(habit => habit.done).length;
-  return section('Food today', '<p class="stat">' + n(calories) + ' calories logged</p><p class="muted">' +
-    n(Math.abs(goal - calories)) + (calories > goal ? ' calories over your goal' : ' calories left') +
-    '</p><div class="actions">' + action('Log food', 'page', 'Nutrition', 'class="primary"') + '</div>') +
-    waterCard(day) +
-    panel('daily-goals', 'Daily goals', section('Steps', '<p><strong>' + n(day.steps) + ' of ' +
-      n(state.profile.steps) + ' steps</strong></p>' + bar('Steps', day.steps, state.profile.steps) + '<div>' +
-      action('Log steps', 'page', 'Training') + '</div>') +
-      section('Workout', trainingButtons(day) + '<p class="muted">' + workoutCount(selected) + ' of ' +
-        state.profile.workouts + ' workouts this week</p>') +
-      section('Today’s checklist', habits.map(habitMarkup).join('') || '<p>No active habits.</p>' + action('Manage habits', 'page', 'Profile')), done + ' of ' + habits.length + ' done') +
-    panel('today-calendar', 'Calendar', calendar()) +
-    panel('today-checkin', 'Weekly check-in', checkinCard(), state.checkins[checkinDate()] ? 'Saved' :
-      dateLabel(nextCheckin(selected, state.profile.checkin), { weekday: 'short', month: 'short', day: 'numeric' }));
+const layoutKey = 'cut-daily-layout-v1';
+const widgets = {food:'Meals', macros:'Macro totals', water:'Water', steps:'Steps', workout:'Workout', habits:'Habit checklist', checkin:'Weekly check-in', calendar:'Calendar'};
+const optionsLayout = {Training:'Training',Progress:'Progress',Challenge:'Challenge',library:'Saved and recent meals',prep:'Meal prep',plan:'Meal planning',search:'Food search',barcode:'Barcode options'};
+function presetLayout(full) {
+  return {order:Object.keys(widgets), visible:full ? Object.keys(widgets) : ['food','water','steps','workout'],
+    extras:full ? Object.keys(optionsLayout) : [], accent:'lime', large:false};
 }
+function readLayout() {
+  try {
+    const l = JSON.parse(localStorage.getItem(layoutKey));
+    if (l && ['lime','sky','rose','violet'].includes(l.accent) && typeof l.large==='boolean' &&
+      [l.order,l.visible,l.extras].every(a=>Array.isArray(a)&&new Set(a).size===a.length) &&
+      l.order.length===Object.keys(widgets).length && l.order.every(k=>Object.hasOwn(widgets,k)) &&
+      l.visible.every(k=>l.order.includes(k)) && l.extras.every(k=>Object.hasOwn(optionsLayout,k))) return l;
+  } catch {}
+  return presetLayout(false);
+}
+let layout = readLayout();
+function updateLayout(next) {
+  localStorage.setItem(layoutKey,JSON.stringify(next));
+  layout=next;
+  render();
+}
+function displaySettings() {
+  const isPreset = full => ['visible','extras','order'].every(k=>JSON.stringify(layout[k])===JSON.stringify(presetLayout(full)[k]));
+  const toggle = (group,key,label) => '<label class="check"><input type="checkbox" data-layout="'+group+'" value="'+key+'"'+checked(layout[group].includes(key))+'> '+label+'</label>';
+  const cards = layout.order.map((key,i)=>'<div class="row item">'+toggle('visible',key,widgets[key])+
+    '<div class="actions">'+['up','down'].map((dir,j)=>action(j?'↓':'↑','move-card',key,'aria-label="Move '+widgets[key]+' '+dir+'" data-dir="'+dir+'"'+
+    ((!j&&i===0)||(j&&i===layout.order.length-1)?' disabled':''))).join('')+'</div></div>').join('');
+  const extras = Object.entries(optionsLayout).map(([key,label])=>toggle('extras',key,label)).join('');
+  return section('Your layout','<div class="grid">'+[false,true].map(full=>action(full?'Full':'Simple','layout-preset',full?'full':'simple','aria-pressed="'+isPreset(full)+'"')).join('')+'</div>'+
+    '<small>Applies to this browser. Hidden cards keep their data and goals.</small>'+
+    panel('layout-cards','Today cards',cards)+panel('layout-tools','Tabs and food tools',extras)+
+    panel('layout-style','Appearance',select('Accent color','layoutColor',[['lime','Lime'],['sky','Sky'],['rose','Rose'],['violet','Violet']],layout.accent)+
+    '<label class="check"><input type="checkbox" data-layout="large"'+checked(layout.large)+'> Larger text</label>'));
+}
+function today(day) {
+  const sum=totals(day), p=state.profile, list=hitList(state,selected);
+  const cards={
+    food:()=>section('Meals','<div class="row"><strong class="stat">'+n(sum.calories)+' kcal</strong>'+action('Log food','page','Nutrition','class="primary"')+'</div>'+
+      bar('Calories',sum.calories,p.calories)+'<div class="row"><small>'+remaining(sum.calories,p.calories,'kcal')+'</small><small>'+day.foods.length+' logged</small></div>'),
+    macros:()=>section('Macros',macroSummary(sum)),
+    water:()=>waterCard(day),
+    steps:()=>section('Steps','<div class="row"><strong>'+n(day.steps)+' / '+n(p.steps)+'</strong>'+action('Update','edit-steps')+'</div>'+bar('Steps',day.steps,p.steps)+
+      (quickSteps ? '<form class="actions" data-form="quick-steps">'+numeric('Daily total','steps',day.steps,0,10000000,1)+submit('Save steps')+'</form>':'')),
+    workout:()=>section('Workout',trainingButtons(day)+'<small>'+workoutCount(selected)+' of '+p.workouts+' this week</small>'),
+    habits:()=>panel('daily-goals','Daily checklist',section('Habits',list.map(habitMarkup).join('')||action('Manage habits','page','Profile')),list.filter(h=>h.done).length+' of '+list.length+' done'),
+    checkin:()=>panel('today-checkin','Weekly check-in',checkinCard(),state.checkins[checkinDate()]?'Saved':dateLabel(nextCheckin(selected,p.checkin),{weekday:'short',month:'short',day:'numeric'})),
+    calendar:()=>panel('today-calendar','Calendar',calendar())
+  };
+  return layout.order.filter(key=>layout.visible.includes(key)).map(key=>cards[key]()).join('')+
+    '<div class="layout-link">'+action('Customize Today','customize')+'</div>';
+}
+let quickSteps=false;
 function prepNutrition(sum) {
   return macros.map(key => n(sum[key]) + ' ' + fields[key][1] +
     (key === 'calories' ? '' : ' ' + fields[key][0].toLowerCase())).join(' · ');
@@ -332,10 +367,10 @@ function nutrition(day) {
     section('Food diary', diary || '<p class="muted">No food logged for this day.</p>') +
     panel('nutrition-totals', 'Nutrition totals', section('Daily totals', '<p><strong>' + n(sum.calories) +
       ' kcal</strong> · ' + remaining(sum.calories, state.profile.calories, 'kcal') + '</p>' + macroSummary(sum))) +
-    panel('meal-prep', 'Meal prep', prepCard()) +
-    panel('saved-meals', 'Saved and recent meals', mealLibrary(day)) +
-    panel('meal-plan', 'Meal plan', mealPlan()) +
-    panel('food-search', 'Advanced: food database search', foodSearch());
+    (layout.extras.includes('prep') ? panel('meal-prep', 'Meal prep', prepCard()) : '') +
+    (layout.extras.includes('library') ? panel('saved-meals', 'Saved and recent meals', mealLibrary(day)) : '') +
+    (layout.extras.includes('plan') ? panel('meal-plan', 'Meal plan', mealPlan()) : '') +
+    (layout.extras.includes('search') ? panel('food-search', 'Advanced: food database search', foodSearch()) : '');
 }
 function trainingButtons(day) {
   return '<div class="actions">' + [['done', 'Workout done'], ['rest', 'Planned rest'], ['', 'Clear']].map(([value, label]) =>
@@ -647,31 +682,35 @@ function profile() {
     numeric(label + ' (' + unit + ')', key, p[key], key === 'workouts' ? 1 : .01,
       key === 'workouts' ? 7 : key === 'sleep' ? 24 : 10000000,
       ['steps', 'workouts', 'age'].includes(key) ? 1 : 'any', fallback !== null)).join('');
-  return section('Profile and goals', '<form class="stack" data-form="profile"><div class="form-grid">' + goals +
+  return displaySettings() +
+    panel('shortcuts','All tools','<div class="actions">'+action('Training','page','Training')+action('Progress','page','Progress')+
+      action(state.challengeHidden?'Add challenge tab':'Challenge','challenge-open')+'</div>'+panel('profile-review','Weekly check-in',checkinCard()))+
+    panel('profile-targets','Profile and goals',section('Edit goals', '<form class="stack" data-form="profile"><div class="form-grid">' + goals +
     select('Sex', 'sex', [['', 'Unspecified'], ...['Male', 'Female', 'Other'].map(value => [value, value])], p.sex) +
     select('Weekly check-in', 'checkin', weekdays.map((label, index) => [index, label]), p.checkin) +
-    '</div><div>' + submit('Save goals') + '</div></form>') +
-    section('Custom habits', '<form class="stack" data-form="habit"><div class="form-grid">' +
+    '</div><div>' + submit('Save goals') + '</div></form>')) +
+    panel('custom-list','Custom habits',section('Manage habits', '<form class="stack" data-form="habit"><div class="form-grid">' +
     input('Habit name', 'label', '', 'required maxlength="60"') +
     numeric('Target (blank for a checkbox)', 'target', '', .01, 10000000, 'any', false) +
     input('Unit (for numeric targets)', 'unit', '', 'maxlength="20"') + '</div><div>' + submit('Add habit') + '</div></form>' +
     '<p class="muted">Archive keeps your history. Delete permanently removes the habit and its entries.</p>' +
     state.habits.map(habit => '<div class="item row"><strong>' + safe(habit.label) + '</strong><div class="actions">' +
       (habit.until ? '<small>Archived</small>' : action('Archive', 'archive', habit.id)) +
-      action('Delete', 'delete-habit', habit.id, 'class="danger"') + '</div></div>').join('')) +
+      action('Delete', 'delete-habit', habit.id, 'class="danger"') + '</div></div>').join(''))) +
     panel('builtin-goals', 'Built-in checklist goals', section('Manage checklist',
       '<p>Remove a goal from the checklist and completion scores. Your logged data stays intact. Restore it here anytime.</p>' +
       hitList(state, dateKey(), true).filter(g => builtinGoals.includes(g.id)).map(g =>
         '<div class="item row"><strong>' + safe(g.label) + '</strong>' +
         action(state.hiddenGoals.includes(g.id) ? 'Restore' : 'Remove', 'toggle-goal', g.id) + '</div>').join(''))) +
-    section('Challenges', '<p>Optional 60-day challenge for two people.</p>' + action(state.challengeHidden ? 'Add challenge tab' : 'Open challenge', 'challenge-open')) +
-    '<div id="partner-area">' + partnerCard() + '</div>' +
-    section('Local data', '<p>Keep a backup. Clearing browser data or losing this device can erase your entries. Backups contain personal information.</p>' +
+    panel('partner-tools','Partner sync','<div id="partner-area">' + partnerCard() + '</div>') +
+    panel('local-backups','Backup and restore',section('Local data', '<p>Keep a backup. Clearing browser data or losing this device can erase your entries. Backups contain personal information.</p>' +
     '<div class="stack">' + action('Export backup', 'export') +
     '<label>Restore backup (replaces local data)<input type="file" id="restore" accept=".json,application/json"></label>' +
-    '<label>Import personal settings (keeps logs)<input type="file" id="settings" accept=".json,application/json"></label></div>');
+    '<label>Import personal settings (keeps logs)<input type="file" id="settings" accept=".json,application/json"></label></div>'));
 }
 function render() {
+  document.documentElement.dataset.accent=layout.accent;
+  document.documentElement.classList.toggle('large',layout.large);
   for (const detail of app.querySelectorAll('details[data-panel]')) {
     if (detail.open) openPanels.add(detail.dataset.panel);
     else openPanels.delete(detail.dataset.panel);
@@ -689,8 +728,9 @@ function render() {
       action('›', 'shift', 1, 'aria-label="Next day"' + (selected >= dateKey() ? ' disabled' : '')) +
       (selected !== dateKey() ? action('Today', 'today') : '') + '</div>') + '</div>' +
     (storageError ? '<p role="alert">' + safe(storageError) + '</p>' : '') + scenes[page](day);
-  nav.classList.toggle('six-tabs', !state.challengeHidden);
-  nav.innerHTML = Object.entries(pages).filter(([name]) => name !== 'Challenge' || !state.challengeHidden).map(([name, icon]) =>
+  const tabs=Object.entries(pages).filter(([key])=>['Today','Nutrition','Profile'].includes(key) || (layout.extras.includes(key) && (key!=='Challenge'||!state.challengeHidden)));
+  nav.classList.toggle('six-tabs', tabs.length===6);
+  nav.innerHTML = tabs.map(([name, icon]) =>
     action('<span aria-hidden="true">' + icon + '</span>' + name, 'page', name,
       page === name ? 'aria-current="page"' : '')).join('');
   updateRestClock();
@@ -724,6 +764,18 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 const actions = {
+  customize(){ actions.page('Profile'); },
+  'edit-steps'(){ quickSteps=!quickSteps;render();if(quickSteps)app.querySelector('[name="steps"]')?.select(); },
+  'layout-preset'(value){
+    updateLayout({...presetLayout(value==='full'),large:layout.large,accent:layout.accent});
+    notify('Layout saved on this device.');
+  },
+  'move-card'(key,button){
+    const order=[...layout.order],i=order.indexOf(key),j=i+(button.dataset.dir==='up'?-1:1);
+    if (i<0||j<0||j>=order.length) return;
+    [order[i],order[j]]=[order[j],order[i]];
+    updateLayout({...layout,order});
+  },
   page(value) {
     page = value;
     editing = null;
@@ -732,6 +784,7 @@ const actions = {
     window.scrollTo(0, 0);
   },
   'challenge-open'() {
+    if (state.challengeHidden && !layout.extras.includes('Challenge')) updateLayout({...layout,extras:[...layout.extras,'Challenge']});
     if (state.challengeHidden) commit(next => { next.challengeHidden = false; }, 'Challenge tab added.');
     actions.page('Challenge');
   },
@@ -917,6 +970,7 @@ function addFoodSnapshots(day, foods, meal) {
   day.foods.push(...foods.map(food => ({ ...foodSnapshot(food), id: makeId(), meal })));
 }
 const forms = {
+  'quick-steps'(data){ quickSteps=false; editDay(day=>{day.steps=Number(data.steps);},'Steps saved.'); },
   'challenge-start'(data) {
     if (state.challenge) throw Error('A challenge already exists.');
     const first = data.first.trim(), second = data.second.trim();
@@ -1204,6 +1258,22 @@ async function compressPhoto(file) {
 }
 document.addEventListener('change', async event => {
   const control = event.target;
+  const group=control.dataset.layout;
+  if (group || control.name==='layoutColor') {
+    try {
+      const next={...layout};
+      if (!group) next.accent=control.value;
+      else if(group==='large') next.large=control.checked;
+      else {
+        const keys=group==='visible'?layout.order:Object.keys(optionsLayout);
+        next[group]=keys.filter(k=>k===control.value?control.checked:layout[group].includes(k));
+      }
+      if (group==='extras' && control.value==='Challenge' && control.checked && state.challengeHidden)
+        commit(next=>{next.challengeHidden=false;},'Challenge tab restored.');
+      updateLayout(next);
+    } catch {render();notify('Could not save layout. Check device storage.');}
+    return;
+  }
   const id = control.dataset.check;
   if (control.name === 'challengeDate') { actions['challenge-pick'](control.value); return; }
   if (control.name === 'planDate' && control.value) {
