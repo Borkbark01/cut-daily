@@ -1,7 +1,7 @@
 // Bump the revision when any precached asset changes.
 const prefix = 'cut-daily-shell-';
-const revision = prefix + '3';
-const shell = ['./', './index.html', './style.css', './app.mjs', './model.mjs', './partner.mjs', './foods.mjs',
+const revision = prefix + '4';
+const shell = ['./', './index.html', './style.css', './app.mjs', './model.mjs', './challenge.mjs', './partner.mjs', './foods.mjs',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 const scope = new URL(self.registration.scope);
 
@@ -25,3 +25,4 @@ self.addEventListener('fetch', event => {
   const asset = new URL(path, scope);
   event.respondWith(caches.open(revision).then(async cache => (await cache.match(asset)) ?? fetch(event.request)));
 });
+

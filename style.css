@@ -45,3 +45,16 @@ hr{border:0;border-top:1px solid var(--edge);margin:16px 0}
 .disclosure-body{padding-top:8px}
 .card .disclosure{margin:8px 0 0}
 .card .disclosure>summary{border-color:transparent;padding-inline:0;font-weight:550}
+
+
+/* Optional 60-day challenge, kept separate from the normal diary. */
+.challenge-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0 6px}
+.challenge-switch button{overflow-wrap:anywhere;font-weight:650}
+.challenge-switch button[aria-pressed=true]{background:var(--track)}
+.challenge-dates{display:grid;grid-template-columns:44px minmax(0,1fr) 44px auto;align-items:end;margin-block:8px 12px;gap:5px}
+.challenge-dates input{padding:7px 4px}
+.challenge-stat{display:grid;grid-template-columns:minmax(0,1.65fr) repeat(3,minmax(0,1fr));gap:5px;padding:9px 0;border-top:1px solid var(--edge);align-items:center;font-size:.85rem}
+.challenge-stat>*:not(:first-child){text-align:right;overflow-wrap:anywhere}
+.challenge-stat.stat-head{border-top:0}.challenge-met{background:var(--track);color:var(--lime)}.danger{border-color:#b16b64}
+nav.six-tabs button{font-size:clamp(.58rem,2.25vw,.8rem);min-width:0}
+@media(max-width:355px){.challenge-dates{grid-template-columns:40px minmax(0,1fr) 40px}.challenge-dates button:last-child{grid-column:1/-1}}

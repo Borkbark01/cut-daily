@@ -1,5 +1,6 @@
+import { validateChallenge } from './challenge.mjs';
 export const KEY = 'cut-daily';
-export const VERSION = 4;
+export const VERSION = 5;
 export const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 export const fields = {
   calories: ['Calories', 'kcal', 2000], protein: ['Protein', 'g', 100],
@@ -11,7 +12,7 @@ export const fields = {
 };
 export const macros = ['calories', 'protein', 'carbs', 'fat'];
 export const defaults = { ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value[2]])), sex: '', checkin: 1 };
-export const fresh = () => ({ version: VERSION, profile: { ...defaults }, days: {}, habits: [], recipes: [], savedMeals: [], plans: {}, checkins: {}, templates: [], training: {}, measurements: {}, calorieTargets: {}, photos: {} });
+export const fresh = () => ({ version: VERSION, profile: { ...defaults }, days: {}, habits: [], recipes: [], savedMeals: [], plans: {}, checkins: {}, templates: [], training: {}, measurements: {}, calorieTargets: {}, photos: {}, challenge: null, challengeHidden: false });
 export const emptyDay = () => ({ foods: [], water: [], steps: 0, sleep: 0, workout: '', mealsLogged: false, weight: null, habits: {} });
 export const dateKey = (date = new Date()) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 const localDate = key => new Date(key + 'T12:00:00');
@@ -181,7 +182,10 @@ export function readBackup(input) {
   if (input.version === 1) input = { ...input, version: 2, recipes: [] };
   if (input.version === 2) input = { ...input, version: 3, savedMeals: [], plans: {}, checkins: {} };
   if (input.version === 3) input = { ...input, version: 4, templates: [], training: {}, measurements: {}, calorieTargets: {}, photos: {} };
+  if (input.version === 4) input = { ...input, version: 5, challenge: null, challengeHidden: false };
   if (input.version !== VERSION) throw Error('This backup uses an unsupported data version.');
+  const { challenge, challengeHidden } = input;
+  if (!validateChallenge(challenge) || typeof challengeHidden !== 'boolean' || (challengeHidden && challenge !== null)) throw Error('The challenge data is invalid.');
   const { profile, days, habits, recipes, savedMeals, plans, checkins, templates, training, measurements, calorieTargets, photos } = input;
   const validSet = entry => record(entry) && id(entry.id) && string(entry.name, 100) &&
     Number.isInteger(entry.reps) && number(entry.reps, 1, 1000) && number(entry.weight);
@@ -240,7 +244,7 @@ export function readBackup(input) {
           return habit && (habit.target === null ? typeof value === 'boolean' : number(value));
         })) throw Error('The backup contains an invalid daily entry.');
   }
-  const restored = { version: VERSION, profile, days, habits, recipes, savedMeals, plans, checkins, templates, training, measurements, calorieTargets, photos };
+  const restored = { version: VERSION, profile, days, habits, recipes, savedMeals, plans, checkins, templates, training, measurements, calorieTargets, photos, challenge, challengeHidden };
   if ([...batchBalances(restored).values()].some(grams => grams < -gramsTolerance)) {
     throw Error('The backup contains a batch with more grams logged than prepared.');
   }
@@ -253,3 +257,4 @@ export function load(storage) {
 export function save(storage, state) {
   storage.setItem(KEY, JSON.stringify(readBackup(state)));
 }
+

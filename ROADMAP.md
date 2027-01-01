@@ -9,3 +9,6 @@
 7. **Private partner sync.** Use an optional two-member Supabase project and explicit sharing of weekly aggregate totals. Keep raw diary entries, photos, notes and weigh-ins on each device. Verify with two real accounts before relying on the sync.
 
 The combined review branch includes the local features, offline shell, USDA search, and a configurable partner backend. Live Supabase setup, GitHub Pages publishing, and real-device Safari and Apple Shortcuts checks are still pending.
+
+
+8. **Optional 60-day challenge.** Separate two-participant challenge records, baseline/latest measurements, calendar, configurable daily and weekly goals, local backup and a confirmed delete that preserves ordinary logs. No extra external service or native integration. Real-device verification remains part of the publishing review.

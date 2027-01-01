@@ -138,3 +138,62 @@ test('USDA conversion uses nutrient IDs, requires units, and preserves zero valu
   assert.deepEqual(mapUsdaFood(food), { name: 'Example', id: 1, calories: 100, protein: 5, carbs: 20, fat: 0 });
   assert.equal(mapUsdaFood({ ...food, foodNutrients: food.foodNutrients.slice(0, 3) }), null);
 });
+
+
+import { newChallenge, validateChallenge, challengeEnd, challengeShift, weekProgress, emptyChallengeDay, dailyChallengeGoals, deleteChallenge } from './challenge.mjs';
+
+test('v4 backup migrates without changing regular fitness logs', () => {
+  const { challenge, challengeHidden, ...old } = fresh();
+  old.version = 4;
+  old.days['2026-12-31'] = { ...emptyDay(), steps: 1200, weight: 200 };
+  const migrated = readBackup(old);
+  assert.equal(migrated.version, 5);
+  assert.deepEqual(migrated.days, old.days);
+  assert.equal(migrated.challenge, null);
+  assert.equal(migrated.challengeHidden, false);
+});
+
+test('challenge tracks two participants and persists independently; delete only removes challenge', () => {
+  const storage = memory(), state = fresh();
+  state.days['2027-01-01'] = { ...emptyDay(), steps: 321 };
+  state.challenge = newChallenge('2027-01-01', ['Person A','Person B']);
+  const [a,b] = state.challenge.people;
+  a.goals.water = 70;
+  a.goals.fiber = 25;
+  a.startStats.weight = 200;
+  a.latestStats.weight = 198;
+  a.days['2027-01-01'] = { ...emptyChallengeDay(), steps: 10000, water: 70, fiber: 25, workout: 'done', redMeat: true, sugar: true, hobbies: ['Tennis'] };
+  b.days['2027-01-01'] = { ...emptyChallengeDay(), workout: 'rest', steps: 5000 };
+  assert.equal(dailyChallengeGoals(a,a.days['2027-01-01']).every(g => g.done), true);
+  assert.equal(dailyChallengeGoals(b,b.days['2027-01-01']).every(g => g.done), false);
+  assert.equal(weekProgress(state.challenge,a,'2027-01-01').count, 1);
+  assert.equal(weekProgress(state.challenge,b,'2027-01-01').count, 0);
+  save(storage,state);
+  const reopened = load(storage);
+  assert.deepEqual(reopened,state);
+  deleteChallenge(reopened);
+  save(storage,reopened);
+  assert.equal(load(storage).challengeHidden,true);
+  assert.equal(load(storage).challenge,null);
+  assert.deepEqual(load(storage).days,state.days);
+});
+
+test('challenge dates include exactly 60 days and prorate final partial week', () => {
+  const c = newChallenge('2027-01-01',['A','B']);
+  assert.equal(challengeEnd(c),'2027-03-01');
+  assert.deepEqual(weekProgress(c,c.people[0],challengeEnd(c)),{week:9,start:'2027-02-26',end:'2027-03-01',length:4,count:0,goal:3});
+  assert.equal(weekProgress(c,c.people[0],challengeShift(c.start,60)),null);
+  assert.equal(validateChallenge(c),true);
+  c.people[0].days[challengeShift(c.start,60)] = emptyChallengeDay();
+  assert.equal(validateChallenge(c),false);
+});
+
+test('rejects malformed challenge backup before replacing storage', () => {
+  const storage = memory(), state = fresh();
+  save(storage,state);
+  const original = storage.getItem(KEY);
+  state.challenge = newChallenge('2027-01-01',['A','B']);
+  state.challenge.people[0].startStats.bodyFat = 110;
+  assert.throws(() => save(storage,state), /challenge data/);
+  assert.equal(storage.getItem(KEY),original);
+});
