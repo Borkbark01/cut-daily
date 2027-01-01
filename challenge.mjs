@@ -77,5 +77,5 @@ export function dailyChallengeGoals(person, day = emptyChallengeDay()) {
 }
 export function deleteChallenge(state) {
   state.challenge = null;
-  state.challengeHidden = true;
+  state.challengeHidden = false;
 }

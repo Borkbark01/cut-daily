@@ -173,7 +173,7 @@ test('challenge tracks two participants and persists independently; delete only 
   assert.deepEqual(reopened,state);
   deleteChallenge(reopened);
   save(storage,reopened);
-  assert.equal(load(storage).challengeHidden,true);
+  assert.equal(load(storage).challengeHidden,false);
   assert.equal(load(storage).challenge,null);
   assert.deepEqual(load(storage).days,state.days);
 });

@@ -161,7 +161,7 @@ function calendar() {
 }
 const layoutKey = 'cut-daily-layout-v1';
 const widgets = {food:'Meals', macros:'Macro totals', water:'Water', steps:'Steps', workout:'Workout', habits:'Habit checklist', checkin:'Weekly check-in', calendar:'Calendar'};
-const optionsLayout = {Training:'Training',Progress:'Progress',Challenge:'Challenge',library:'Saved and recent meals',prep:'Meal prep',plan:'Meal planning',search:'Food search',barcode:'Barcode options'};
+const optionsLayout = {Training:'Training',Progress:'Progress',library:'Saved and recent meals',prep:'Meal prep',plan:'Meal planning',search:'Food search',barcode:'Barcode options'};
 function presetLayout(full) {
   return {order:Object.keys(widgets), visible:full ? Object.keys(widgets) : ['food','water','steps','workout'],
     extras:full ? Object.keys(optionsLayout) : [], accent:'lime', large:false};
@@ -169,6 +169,8 @@ function presetLayout(full) {
 function readLayout() {
   try {
     const l = JSON.parse(localStorage.getItem(layoutKey));
+    // Older layouts stored Challenge as an optional tab.
+    if (Array.isArray(l?.extras)) l.extras = l.extras.filter(key => key !== 'Challenge');
     if (l && ['lime','sky','rose','violet'].includes(l.accent) && typeof l.large==='boolean' &&
       [l.order,l.visible,l.extras].every(a=>Array.isArray(a)&&new Set(a).size===a.length) &&
       l.order.length===Object.keys(widgets).length && l.order.every(k=>Object.hasOwn(widgets,k)) &&
@@ -621,8 +623,7 @@ function challengeScene() {
     input('Start date', 'start', dateKey(), 'type="date" required') + '</div>' +
     '<p class="muted">Default challenge goals: 5 workouts per full week, 10,000 steps per day. Water and fiber targets are optional and editable. Hobby and nutrition goals are tracked separately.</p>' +
     '<div>' + submit('Start challenge') + '</div></form>' +
-    '<p class="muted">Names, measurements and challenge logs stay on this device and in your exported backup.</p>' +
-    '<div>' + action('Hide challenge tab', 'challenge-delete') + '</div>');
+    '<p class="muted">Names, measurements and challenge logs stay on this device and in your exported backup.</p>');
   const today = dateKey(), end = challengeEnd(c);
   if (!withinChallenge(c, challengeDate)) challengeDate = availableChallengeDate(c);
   const p = c.people[challengePerson], d = p.days[challengeDate] ?? emptyChallengeDay(), idx = challengeIndex(c, challengeDate);
@@ -684,7 +685,7 @@ function profile() {
       ['steps', 'workouts', 'age'].includes(key) ? 1 : 'any', fallback !== null)).join('');
   return displaySettings() +
     panel('shortcuts','All tools','<div class="actions">'+action('Training','page','Training')+action('Progress','page','Progress')+
-      action(state.challengeHidden?'Add challenge tab':'Challenge','challenge-open')+'</div>'+panel('profile-review','Weekly check-in',checkinCard()))+
+      action('Challenge','challenge-open')+'</div>'+panel('profile-review','Weekly check-in',checkinCard()))+
     panel('profile-targets','Profile and goals',section('Edit goals', '<form class="stack" data-form="profile"><div class="form-grid">' + goals +
     select('Sex', 'sex', [['', 'Unspecified'], ...['Male', 'Female', 'Other'].map(value => [value, value])], p.sex) +
     select('Weekly check-in', 'checkin', weekdays.map((label, index) => [index, label]), p.checkin) +
@@ -720,7 +721,6 @@ function render() {
   const focusValue = focused?.dataset.value;
   const checkedId = focused?.dataset.check;
   const day = state.days[selected] ?? emptyDay();
-  if (page === 'Challenge' && state.challengeHidden) page = 'Profile';
   const scenes = { Today: today, Nutrition: nutrition, Training: training, Progress: progress, Challenge: challengeScene, Profile: profile };
   app.innerHTML = '<div class="page-head"><h1 tabindex="-1">' + page + '</h1>' +
     (['Profile','Challenge'].includes(page) ? '' : '<div class="actions date-control">' +
@@ -728,7 +728,7 @@ function render() {
       action('›', 'shift', 1, 'aria-label="Next day"' + (selected >= dateKey() ? ' disabled' : '')) +
       (selected !== dateKey() ? action('Today', 'today') : '') + '</div>') + '</div>' +
     (storageError ? '<p role="alert">' + safe(storageError) + '</p>' : '') + scenes[page](day);
-  const tabs=Object.entries(pages).filter(([key])=>['Today','Nutrition','Profile'].includes(key) || (layout.extras.includes(key) && (key!=='Challenge'||!state.challengeHidden)));
+  const tabs=Object.entries(pages).filter(([key])=>['Today','Nutrition','Challenge','Profile'].includes(key) || layout.extras.includes(key));
   nav.classList.toggle('six-tabs', tabs.length===6);
   nav.innerHTML = tabs.map(([name, icon]) =>
     action('<span aria-hidden="true">' + icon + '</span>' + name, 'page', name,
@@ -784,14 +784,11 @@ const actions = {
     window.scrollTo(0, 0);
   },
   'challenge-open'() {
-    if (state.challengeHidden && !layout.extras.includes('Challenge')) updateLayout({...layout,extras:[...layout.extras,'Challenge']});
-    if (state.challengeHidden) commit(next => { next.challengeHidden = false; }, 'Challenge tab added.');
     actions.page('Challenge');
   },
   'challenge-delete'() {
     if (state.challenge && !confirm('Delete the 60-day challenge for both participants? All challenge logs and measurements will be removed. Your regular fitness logs will stay.')) return;
-    page = 'Profile';
-    commit(deleteChallenge, 'Challenge tab removed. Regular fitness logs kept.');
+    commit(deleteChallenge, 'Challenge deleted. Regular fitness logs kept.');
   },
   'challenge-person'(value) {
     challengePerson = Number(value); render();
@@ -1268,8 +1265,6 @@ document.addEventListener('change', async event => {
         const keys=group==='visible'?layout.order:Object.keys(optionsLayout);
         next[group]=keys.filter(k=>k===control.value?control.checked:layout[group].includes(k));
       }
-      if (group==='extras' && control.value==='Challenge' && control.checked && state.challengeHidden)
-        commit(next=>{next.challengeHidden=false;},'Challenge tab restored.');
       updateLayout(next);
     } catch {render();notify('Could not save layout. Check device storage.');}
     return;
