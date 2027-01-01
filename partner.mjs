@@ -3,7 +3,7 @@ import { consistency, hitList, shift, weekStart } from './model.mjs';
 export function partnerSummary(state, key) {
   const start = weekStart(key);
   const dates = Array.from({ length: 7 }, (_, index) => shift(start, index)).filter(date => date <= key);
-  const hit = id => dates.filter(date => hitList(state, date).some(item => item.id === id && item.done)).length;
+  const hit = id => dates.filter(date => hitList(state, date, true).some(item => item.id === id && item.done)).length;
   return {
     week_start: start,
     habit_rate: Math.round(dates.reduce((sum, date) => sum + consistency(state, date), 0) / dates.length),
@@ -93,3 +93,4 @@ export async function clearPartner(session, pair) {
   return request(session, '/rest/v1/partner_summaries?pair_id=eq.' + encodeURIComponent(pair) +
     '&user_id=eq.' + encodeURIComponent(session.userId), { method: 'DELETE', prefer: 'return=minimal' });
 }
+

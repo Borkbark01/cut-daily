@@ -1,7 +1,7 @@
 import { DURATION, statFields, hobbies, challengeShift, challengeIndex, challengeEnd, withinChallenge, emptyChallengeDay, newChallenge, weekProgress, dailyChallengeGoals, deleteChallenge } from './challenge.mjs';
 import { searchUsda } from './foods.mjs';
 import { partnerSummary, partnerConfig, restorePartnerSession, storePartnerSession, signInPartner, renewPartner, loadPartnerPair, syncPartner, clearPartner } from './partner.mjs';
-import { KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe, ratings, foodSnapshot, recentFoods, previousMeal, weekReport, parseStepImport } from './model.mjs';
+import { deleteHabit, builtinGoals, KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe, ratings, foodSnapshot, recentFoods, previousMeal, weekReport, parseStepImport } from './model.mjs';
 
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
@@ -171,7 +171,7 @@ function today(day) {
       action('Log steps', 'page', 'Training') + '</div>') +
       section('Workout', trainingButtons(day) + '<p class="muted">' + workoutCount(selected) + ' of ' +
         state.profile.workouts + ' workouts this week</p>') +
-      section('Today’s checklist', habits.map(habitMarkup).join('')), done + ' of ' + habits.length + ' done') +
+      section('Today’s checklist', habits.map(habitMarkup).join('') || '<p>No active habits.</p>' + action('Manage habits', 'page', 'Profile')), done + ' of ' + habits.length + ' done') +
     panel('today-calendar', 'Calendar', calendar()) +
     panel('today-checkin', 'Weekly check-in', checkinCard(), state.checkins[checkinDate()] ? 'Saved' :
       dateLabel(nextCheckin(selected, state.profile.checkin), { weekday: 'short', month: 'short', day: 'numeric' }));
@@ -633,8 +633,15 @@ function profile() {
     input('Habit name', 'label', '', 'required maxlength="60"') +
     numeric('Target (blank for a checkbox)', 'target', '', .01, 10000000, 'any', false) +
     input('Unit (for numeric targets)', 'unit', '', 'maxlength="20"') + '</div><div>' + submit('Add habit') + '</div></form>' +
-    state.habits.filter(habit => !habit.until).map(habit => '<div class="item row"><strong>' +
-      safe(habit.label) + '</strong>' + action('Archive', 'archive', habit.id) + '</div>').join('')) +
+    '<p class="muted">Archive keeps your history. Delete permanently removes the habit and its entries.</p>' +
+    state.habits.map(habit => '<div class="item row"><strong>' + safe(habit.label) + '</strong><div class="actions">' +
+      (habit.until ? '<small>Archived</small>' : action('Archive', 'archive', habit.id)) +
+      action('Delete', 'delete-habit', habit.id, 'class="danger"') + '</div></div>').join('')) +
+    panel('builtin-goals', 'Built-in checklist goals', section('Manage checklist',
+      '<p>Remove a goal from the checklist and completion scores. Your logged data stays intact. Restore it here anytime.</p>' +
+      hitList(state, dateKey(), true).filter(g => builtinGoals.includes(g.id)).map(g =>
+        '<div class="item row"><strong>' + safe(g.label) + '</strong>' +
+        action(state.hiddenGoals.includes(g.id) ? 'Restore' : 'Remove', 'toggle-goal', g.id) + '</div>').join(''))) +
     section('Challenges', '<p>Optional 60-day challenge for two people.</p>' + action(state.challengeHidden ? 'Add challenge tab' : 'Open challenge', 'challenge-open')) +
     '<div id="partner-area">' + partnerCard() + '</div>' +
     section('Local data', '<p>Keep a backup. Clearing browser data or losing this device can erase your entries. Backups contain personal information.</p>' +
@@ -763,6 +770,20 @@ const actions = {
       if (editing === value) editing = null;
       editDay(day => { day.foods = day.foods.filter(food => food.id !== value); }, 'Food deleted.');
     }
+  },
+  'delete-habit'(value) {
+    const habit = state.habits.find(h => h.id === value);
+    if (habit && confirm('Permanently delete “' + habit.label + '” and all of its past entries? This cannot be undone.')) {
+      commit(next => deleteHabit(next, value), 'Habit and its entries deleted.');
+    }
+  },
+  'toggle-goal'(value) {
+    if (!builtinGoals.includes(value)) return;
+    const hide = !state.hiddenGoals.includes(value);
+    commit(next => {
+      next.hiddenGoals = next.hiddenGoals.filter(id => id !== value);
+      if (hide) next.hiddenGoals.push(value);
+    }, hide ? 'Goal removed. Your logs are unchanged.' : 'Goal restored.');
   },
   archive(value) {
     commit(next => { next.habits.find(habit => habit.id === value).until = shift(dateKey(), 1); }, 'Habit archived for future days.');

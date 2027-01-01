@@ -147,7 +147,7 @@ test('v4 backup migrates without changing regular fitness logs', () => {
   old.version = 4;
   old.days['2026-12-31'] = { ...emptyDay(), steps: 1200, weight: 200 };
   const migrated = readBackup(old);
-  assert.equal(migrated.version, 5);
+  assert.equal(migrated.version, fresh().version);
   assert.deepEqual(migrated.days, old.days);
   assert.equal(migrated.challenge, null);
   assert.equal(migrated.challengeHidden, false);
@@ -196,4 +196,31 @@ test('rejects malformed challenge backup before replacing storage', () => {
   state.challenge.people[0].startStats.bodyFat = 110;
   assert.throws(() => save(storage,state), /challenge data/);
   assert.equal(storage.getItem(KEY),original);
+});
+
+import { deleteHabit, builtinGoals } from './model.mjs';
+test('deleting an archived habit removes only its own past entries', () => {
+  const a=randomUUID(), b=randomUUID(), storage=memory(), state=fresh();
+  state.habits=[a,b].map(id=>({id,label:'Same name',since:'2026-03-01',until:id===a?'2026-03-04':null,target:null,unit:''}));
+  for (const key of ['2026-03-01','2026-03-02']) state.days[key]={...emptyDay(),steps:925,habits:{[a]:true,[b]:false}};
+  deleteHabit(state,a);
+  save(storage,state);
+  const reopened=load(storage);
+  assert.deepEqual(reopened.habits.map(h=>h.id),[b]);
+  for (const day of Object.values(reopened.days)) assert.deepEqual(day,{...emptyDay(),steps:925,habits:{[b]:false}});
+  assert.throws(()=>deleteHabit(state,'water'));
+});
+test('v5 migration, hiding all checklist goals and restoring steps preserve raw logs',()=>{
+  const {hiddenGoals,...old}=fresh();
+  old.version=5;
+  const key='2026-03-01';
+  old.days[key]={...emptyDay(),steps:10000};
+  const state=readBackup(old);
+  assert.deepEqual(state.hiddenGoals,[]);
+  state.hiddenGoals=[...builtinGoals];
+  assert.equal(consistency(state,key),0);
+  assert.equal(hitList(state,key).length,0);
+  state.hiddenGoals=state.hiddenGoals.filter(id=>id!=='steps');
+  assert.equal(consistency(readBackup(state),key),100);
+  assert.throws(()=>readBackup({...state,hiddenGoals:['bogus']}));
 });
