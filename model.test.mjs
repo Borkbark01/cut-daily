@@ -138,3 +138,119 @@ test('USDA conversion uses nutrient IDs, requires units, and preserves zero valu
   assert.deepEqual(mapUsdaFood(food), { name: 'Example', id: 1, calories: 100, protein: 5, carbs: 20, fat: 0 });
   assert.equal(mapUsdaFood({ ...food, foodNutrients: food.foodNutrients.slice(0, 3) }), null);
 });
+
+
+import { newChallenge, validateChallenge, challengeEnd, challengeShift, weekProgress, emptyChallengeDay, dailyChallengeGoals, deleteChallenge } from './challenge.mjs';
+
+test('v4 backup migrates without changing regular fitness logs', () => {
+  const { challenge, challengeHidden, ...old } = fresh();
+  old.version = 4;
+  old.days['2026-12-31'] = { ...emptyDay(), steps: 1200, weight: 200 };
+  const migrated = readBackup(old);
+  assert.equal(migrated.version, fresh().version);
+  assert.deepEqual(migrated.days, old.days);
+  assert.equal(migrated.challenge, null);
+  assert.equal(migrated.challengeHidden, false);
+});
+
+test('challenge tracks two participants and persists independently; delete only removes challenge', () => {
+  const storage = memory(), state = fresh();
+  state.days['2027-01-01'] = { ...emptyDay(), steps: 321 };
+  state.challenge = newChallenge('2027-01-01', ['Person A','Person B']);
+  const [a,b] = state.challenge.people;
+  a.goals.water = 70;
+  a.goals.fiber = 25;
+  a.startStats.weight = 200;
+  a.latestStats.weight = 198;
+  a.days['2027-01-01'] = { ...emptyChallengeDay(), steps: 10000, water: 70, fiber: 25, workout: 'done', redMeat: true, sugar: true, hobbies: ['Tennis'] };
+  b.days['2027-01-01'] = { ...emptyChallengeDay(), workout: 'rest', steps: 5000 };
+  assert.equal(dailyChallengeGoals(a,a.days['2027-01-01']).every(g => g.done), true);
+  assert.equal(dailyChallengeGoals(b,b.days['2027-01-01']).every(g => g.done), false);
+  assert.equal(weekProgress(state.challenge,a,'2027-01-01').count, 1);
+  assert.equal(weekProgress(state.challenge,b,'2027-01-01').count, 0);
+  save(storage,state);
+  const reopened = load(storage);
+  assert.deepEqual(reopened,state);
+  deleteChallenge(reopened);
+  save(storage,reopened);
+  assert.equal(load(storage).challengeHidden,true);
+  assert.equal(load(storage).challenge,null);
+  assert.deepEqual(load(storage).days,state.days);
+});
+
+test('challenge dates include exactly 60 days and prorate final partial week', () => {
+  const c = newChallenge('2027-01-01',['A','B']);
+  assert.equal(challengeEnd(c),'2027-03-01');
+  assert.deepEqual(weekProgress(c,c.people[0],challengeEnd(c)),{week:9,start:'2027-02-26',end:'2027-03-01',length:4,count:0,goal:3});
+  assert.equal(weekProgress(c,c.people[0],challengeShift(c.start,60)),null);
+  assert.equal(validateChallenge(c),true);
+  c.people[0].days[challengeShift(c.start,60)] = emptyChallengeDay();
+  assert.equal(validateChallenge(c),false);
+});
+
+test('rejects malformed challenge backup before replacing storage', () => {
+  const storage = memory(), state = fresh();
+  save(storage,state);
+  const original = storage.getItem(KEY);
+  state.challenge = newChallenge('2027-01-01',['A','B']);
+  state.challenge.people[0].startStats.bodyFat = 110;
+  assert.throws(() => save(storage,state), /challenge data/);
+  assert.equal(storage.getItem(KEY),original);
+});
+
+import { deleteHabit, builtinGoals } from './model.mjs';
+test('deleting an archived habit removes only its own past entries', () => {
+  const a=randomUUID(), b=randomUUID(), storage=memory(), state=fresh();
+  state.habits=[a,b].map(id=>({id,label:'Same name',since:'2026-03-01',until:id===a?'2026-03-04':null,target:null,unit:''}));
+  for (const key of ['2026-03-01','2026-03-02']) state.days[key]={...emptyDay(),steps:925,habits:{[a]:true,[b]:false}};
+  deleteHabit(state,a);
+  save(storage,state);
+  const reopened=load(storage);
+  assert.deepEqual(reopened.habits.map(h=>h.id),[b]);
+  for (const day of Object.values(reopened.days)) assert.deepEqual(day,{...emptyDay(),steps:925,habits:{[b]:false}});
+  assert.throws(()=>deleteHabit(state,'water'));
+});
+test('v5 migration, hiding all checklist goals and restoring steps preserve raw logs',()=>{
+  const {hiddenGoals,...old}=fresh();
+  old.version=5;
+  const key='2026-03-01';
+  old.days[key]={...emptyDay(),steps:10000};
+  const state=readBackup(old);
+  assert.deepEqual(state.hiddenGoals,[]);
+  state.hiddenGoals=[...builtinGoals];
+  assert.equal(consistency(state,key),0);
+  assert.equal(hitList(state,key).length,0);
+  state.hiddenGoals=state.hiddenGoals.filter(id=>id!=='steps');
+  assert.equal(consistency(readBackup(state),key),100);
+  assert.throws(()=>readBackup({...state,hiddenGoals:['bogus']}));
+});
+
+import { invitePartner, acceptPartner, loadPartnerPair, syncPartner } from './partner.mjs';
+test('two sample accounts use a six-digit code and sharing needs an active pair', async t => {
+  const config = {url:'https://example.supabase.co',key:'fixture'};
+  const a = {...config,access_token:'test-a'}, b = {...config,access_token:'test-b'};
+  let paired = false;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    const data = JSON.parse(options.body ?? '{}');
+    if (url.endsWith('/invite_partner')) {
+      assert.equal(options.headers.Authorization,'Bearer test-a');
+      assert.equal(data.recipient_email,'b@example.org');
+      return Response.json('012345');
+    }
+    if (url.endsWith('/accept_partner')) {
+      assert.equal(options.headers.Authorization,'Bearer test-b');
+      paired = data.inviter_email==='a@example.org' && data.invitation_code==='012345';
+      return Response.json(paired);
+    }
+    assert.match(url,/partner_pairs/);
+    return Response.json(paired ? [{id:'sample'}] : []);
+  });
+  assert.equal(await loadPartnerPair(a),null);
+  await assert.rejects(syncPartner(a,null,{},true),/Connect/);
+  const code = await invitePartner(a,'b@example.org');
+  await assert.rejects(acceptPartner(b,'a@example.org','12345'),/six/);
+  await assert.rejects(acceptPartner(b,'a@example.org','000000'),/Check/);
+  await acceptPartner(b,'a@example.org',code);
+  assert.equal(await loadPartnerPair(a),'sample');
+  assert.equal(await loadPartnerPair(b),'sample');
+});

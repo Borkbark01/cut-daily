@@ -1,11 +1,12 @@
+import { DURATION, statFields, hobbies, challengeShift, challengeIndex, challengeEnd, withinChallenge, emptyChallengeDay, newChallenge, weekProgress, dailyChallengeGoals, deleteChallenge } from './challenge.mjs';
 import { searchUsda } from './foods.mjs';
-import { partnerSummary, partnerConfig, restorePartnerSession, storePartnerSession, signInPartner, renewPartner, loadPartnerPair, syncPartner, clearPartner } from './partner.mjs';
-import { KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe, ratings, foodSnapshot, recentFoods, previousMeal, weekReport, parseStepImport } from './model.mjs';
+import { invitePartner, acceptPartner, partnerSummary, partnerConfig, restorePartnerSession, storePartnerSession, signInPartner, renewPartner, loadPartnerPair, syncPartner, clearPartner } from './partner.mjs';
+import { deleteHabit, builtinGoals, KEY, meals, fields, macros, fresh, emptyDay, dateKey, shift, shiftMonth, monthGrid, weekStart, nextCheckin, totals, waterTotal, hitList, consistency, streak, readBackup, validateProfile, load, save, batchNutrition, portionNutrition, batchBalances, logPortion, validateRecipe, ratings, foodSnapshot, recentFoods, previousMeal, weekReport, parseStepImport } from './model.mjs';
 
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
 const notice = document.querySelector('#notice');
-const pages = { Today: '⌂', Nutrition: '▤', Training: '◇', Progress: '↗', Profile: '○' };
+const pages = { Today: '⌂', Nutrition: '▤', Training: '◇', Progress: '↗', Challenge: '⚑', Profile: '○' };
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const dateLabel = (key, options = { weekday: 'long', month: 'short', day: 'numeric' }) =>
@@ -21,6 +22,8 @@ let storageError = '';
 let state = initialize();
 let partnerSession = restorePartnerSession(sessionStorage);
 let sharedRows = [];
+let paired = false;
+let invitation = '';
 let partnerStatus = '';
 let sharing = false;
 let syncInProgress = false;
@@ -109,7 +112,7 @@ function foodForm(food = {}) {
     macros.map(key => numeric(fields[key][0] + ' (' + fields[key][1] + ')', key, food[key] ?? '')).join('') +
     '</div><div class="actions">' + submit(food.id ? 'Save changes' : 'Log food') +
     (food.id ? action('Cancel', 'cancel') : '') + '</div>' +
-    panel('barcode', 'Barcode options', '<div class="stack">' + barcode + '</div>') + '</form>';
+    (layout.extras.includes('barcode') ? panel('barcode', 'Barcode options', '<div class="stack">' + barcode + '</div>') : input('', 'barcode',food.barcode,'type="hidden"')) + '</form>';
 }
 function waterCard(day) {
   const current = waterTotal(day);
@@ -156,25 +159,60 @@ function calendar() {
         ' ' + (hasLog ? score : 'no entries')) + '" aria-pressed="' + (date === selected) + '"');
     }).join('') + '</div>');
 }
-function today(day) {
-  const goal = state.profile.calories;
-  const calories = totals(day).calories;
-  const habits = hitList(state, selected);
-  const done = habits.filter(habit => habit.done).length;
-  return section('Food today', '<p class="stat">' + n(calories) + ' calories logged</p><p class="muted">' +
-    n(Math.abs(goal - calories)) + (calories > goal ? ' calories over your goal' : ' calories left') +
-    '</p><div class="actions">' + action('Log food', 'page', 'Nutrition', 'class="primary"') + '</div>') +
-    waterCard(day) +
-    panel('daily-goals', 'Daily goals', section('Steps', '<p><strong>' + n(day.steps) + ' of ' +
-      n(state.profile.steps) + ' steps</strong></p>' + bar('Steps', day.steps, state.profile.steps) + '<div>' +
-      action('Log steps', 'page', 'Training') + '</div>') +
-      section('Workout', trainingButtons(day) + '<p class="muted">' + workoutCount(selected) + ' of ' +
-        state.profile.workouts + ' workouts this week</p>') +
-      section('Today’s checklist', habits.map(habitMarkup).join('')), done + ' of ' + habits.length + ' done') +
-    panel('today-calendar', 'Calendar', calendar()) +
-    panel('today-checkin', 'Weekly check-in', checkinCard(), state.checkins[checkinDate()] ? 'Saved' :
-      dateLabel(nextCheckin(selected, state.profile.checkin), { weekday: 'short', month: 'short', day: 'numeric' }));
+const layoutKey = 'cut-daily-layout-v1';
+const widgets = {food:'Meals', macros:'Macro totals', water:'Water', steps:'Steps', workout:'Workout', habits:'Habit checklist', checkin:'Weekly check-in', calendar:'Calendar'};
+const optionsLayout = {Training:'Training',Progress:'Progress',Challenge:'Challenge',library:'Saved and recent meals',prep:'Meal prep',plan:'Meal planning',search:'Food search',barcode:'Barcode options'};
+function presetLayout(full) {
+  return {order:Object.keys(widgets), visible:full ? Object.keys(widgets) : ['food','water','steps','workout'],
+    extras:full ? Object.keys(optionsLayout) : [], accent:'lime', large:false};
 }
+function readLayout() {
+  try {
+    const l = JSON.parse(localStorage.getItem(layoutKey));
+    if (l && ['lime','sky','rose','violet'].includes(l.accent) && typeof l.large==='boolean' &&
+      [l.order,l.visible,l.extras].every(a=>Array.isArray(a)&&new Set(a).size===a.length) &&
+      l.order.length===Object.keys(widgets).length && l.order.every(k=>Object.hasOwn(widgets,k)) &&
+      l.visible.every(k=>l.order.includes(k)) && l.extras.every(k=>Object.hasOwn(optionsLayout,k))) return l;
+  } catch {}
+  return presetLayout(false);
+}
+let layout = readLayout();
+function updateLayout(next) {
+  localStorage.setItem(layoutKey,JSON.stringify(next));
+  layout=next;
+  render();
+}
+function displaySettings() {
+  const isPreset = full => ['visible','extras','order'].every(k=>JSON.stringify(layout[k])===JSON.stringify(presetLayout(full)[k]));
+  const toggle = (group,key,label) => '<label class="check"><input type="checkbox" data-layout="'+group+'" value="'+key+'"'+checked(layout[group].includes(key))+'> '+label+'</label>';
+  const cards = layout.order.map((key,i)=>'<div class="row item">'+toggle('visible',key,widgets[key])+
+    '<div class="actions">'+['up','down'].map((dir,j)=>action(j?'↓':'↑','move-card',key,'aria-label="Move '+widgets[key]+' '+dir+'" data-dir="'+dir+'"'+
+    ((!j&&i===0)||(j&&i===layout.order.length-1)?' disabled':''))).join('')+'</div></div>').join('');
+  const extras = Object.entries(optionsLayout).map(([key,label])=>toggle('extras',key,label)).join('');
+  return section('Your layout','<div class="grid">'+[false,true].map(full=>action(full?'Full':'Simple','layout-preset',full?'full':'simple','aria-pressed="'+isPreset(full)+'"')).join('')+'</div>'+
+    '<small>Applies to this browser. Hidden cards keep their data and goals.</small>'+
+    panel('layout-cards','Today cards',cards)+panel('layout-tools','Tabs and food tools',extras)+
+    panel('layout-style','Appearance',select('Accent color','layoutColor',[['lime','Lime'],['sky','Sky'],['rose','Rose'],['violet','Violet']],layout.accent)+
+    '<label class="check"><input type="checkbox" data-layout="large"'+checked(layout.large)+'> Larger text</label>'));
+}
+function today(day) {
+  const sum=totals(day), p=state.profile, list=hitList(state,selected);
+  const cards={
+    food:()=>section('Meals','<div class="row"><strong class="stat">'+n(sum.calories)+' kcal</strong>'+action('Log food','page','Nutrition','class="primary"')+'</div>'+
+      bar('Calories',sum.calories,p.calories)+'<div class="row"><small>'+remaining(sum.calories,p.calories,'kcal')+'</small><small>'+day.foods.length+' logged</small></div>'),
+    macros:()=>section('Macros',macroSummary(sum)),
+    water:()=>waterCard(day),
+    steps:()=>section('Steps','<div class="row"><strong>'+n(day.steps)+' / '+n(p.steps)+'</strong>'+action('Update','edit-steps')+'</div>'+bar('Steps',day.steps,p.steps)+
+      (quickSteps ? '<form class="actions" data-form="quick-steps">'+numeric('Daily total','steps',day.steps,0,10000000,1)+submit('Save steps')+'</form>':'')),
+    workout:()=>section('Workout',trainingButtons(day)+'<small>'+workoutCount(selected)+' of '+p.workouts+' this week</small>'),
+    habits:()=>panel('daily-goals','Daily checklist',section('Habits',list.map(habitMarkup).join('')||action('Manage habits','page','Profile')),list.filter(h=>h.done).length+' of '+list.length+' done'),
+    checkin:()=>panel('today-checkin','Weekly check-in',checkinCard(),state.checkins[checkinDate()]?'Saved':dateLabel(nextCheckin(selected,p.checkin),{weekday:'short',month:'short',day:'numeric'})),
+    calendar:()=>panel('today-calendar','Calendar',calendar())
+  };
+  return layout.order.filter(key=>layout.visible.includes(key)).map(key=>cards[key]()).join('')+
+    '<div class="layout-link">'+action('Customize Today','customize')+'</div>';
+}
+let quickSteps=false;
 function prepNutrition(sum) {
   return macros.map(key => n(sum[key]) + ' ' + fields[key][1] +
     (key === 'calories' ? '' : ' ' + fields[key][0].toLowerCase())).join(' · ');
@@ -329,10 +367,10 @@ function nutrition(day) {
     section('Food diary', diary || '<p class="muted">No food logged for this day.</p>') +
     panel('nutrition-totals', 'Nutrition totals', section('Daily totals', '<p><strong>' + n(sum.calories) +
       ' kcal</strong> · ' + remaining(sum.calories, state.profile.calories, 'kcal') + '</p>' + macroSummary(sum))) +
-    panel('meal-prep', 'Meal prep', prepCard()) +
-    panel('saved-meals', 'Saved and recent meals', mealLibrary(day)) +
-    panel('meal-plan', 'Meal plan', mealPlan()) +
-    panel('food-search', 'Advanced: food database search', foodSearch());
+    (layout.extras.includes('prep') ? panel('meal-prep', 'Meal prep', prepCard()) : '') +
+    (layout.extras.includes('library') ? panel('saved-meals', 'Saved and recent meals', mealLibrary(day)) : '') +
+    (layout.extras.includes('plan') ? panel('meal-plan', 'Meal plan', mealPlan()) : '') +
+    (layout.extras.includes('search') ? panel('food-search', 'Advanced: food database search', foodSearch()) : '');
 }
 function trainingButtons(day) {
   return '<div class="actions">' + [['done', 'Workout done'], ['rest', 'Planned rest'], ['', 'Clear']].map(([value, label]) =>
@@ -467,6 +505,17 @@ function partnerCard() {
       input('Password', 'password', '', 'type="password" autocomplete="current-password" required') +
       '<div>' + submit('Sign in') + '</div></form>');
   }
+  if (!paired) return section('Connect with your partner',
+    '<p>Both people need verified accounts in the same Supabase project.</p>' +
+    '<form class="stack" data-form="invite-person">' +
+    input('Partner email', 'email', '', 'type="email" required maxlength="254"') +
+    submit('Generate six-digit code') + '</form>' +
+    (invitation ? '<p>Share this code privately. It expires in 10 minutes.</p><output class="stat">' + safe(invitation) + '</output>' : '') +
+    '<hr><form class="stack" data-form="join-partner">' +
+    input('Email of the person who invited you','email','','type="email" required maxlength="254"') +
+    input('Invitation code','code','','inputmode="numeric" required pattern="[0-9]{6}" maxlength="6"') +
+    submit('Accept invitation') + '</form><p id="partner-status" role="status">' + safe(partnerStatus) + '</p>' +
+    '<div class="actions">' + action('Check connection','sync-partner') + action('Sign out','partner-logout') + '</div>');
   const your = partnerSummary(state, dateKey());
   const other = sharedRows.find(row => row.user_id !== partnerSession.userId);
   const summary = row => row ? '<p>' + n(row.habit_rate) + '% habit completion</p><p>' +
@@ -494,6 +543,15 @@ async function refreshPartner() {
     storePartnerSession(sessionStorage, session);
     const pair = await loadPartnerPair(session);
     if (partnerSession !== session) return;
+    if (!pair) {
+      sharing = false;
+      if (paired) { paired = false; sharedRows = []; render(); }
+      const status = app.querySelector('#partner-status');
+      if (status) status.textContent = 'Waiting for a partner.';
+      return;
+    }
+    paired = true;
+    invitation = '';
     const rows = await syncPartner(session, pair, partnerSummary(state, dateKey()), sharing);
     if (partnerSession !== session) return;
     sharedRows = rows;
@@ -516,29 +574,143 @@ async function refreshPartner() {
     }
   }
 }
+let challengePerson = 0;
+let challengeDate = dateKey();
+const availableChallengeDate = challenge => {
+  const today = dateKey(), end = challengeEnd(challenge);
+  return today < challenge.start ? challenge.start : today > end ? end : today;
+};
+const optionalNumber = value => value === '' || value == null ? null : Number(value);
+const challengeCheck = (label, name, value) => '<label class="check"><input type="checkbox" name="' + name + '"' + checked(value) + '> ' + safe(label) + '</label>';
+function challengeSettings(person) {
+  const g = person.goals;
+  return panel('challenge-goals', 'Edit challenge goals', '<form class="stack" data-form="challenge-goals"><div class="form-grid">' +
+    numeric('Daily steps', 'steps', g.steps, 1, 200000, 1) +
+    numeric('Workouts per full week', 'workouts', g.workouts, 1, 7, 1) +
+    numeric('Water goal (oz, optional)', 'water', g.water, 1, 500, 'any', false) +
+    numeric('Fiber goal (g, optional)', 'fiber', g.fiber, 1, 500, 'any', false) + '</div>' +
+    '<p class="muted">Set water and fiber goals suitable for you. Leave blank to log amounts without a target.</p>' +
+    challengeCheck('Track my red-meat goal', 'redMeat', g.redMeat) +
+    challengeCheck('Track my added-sugar goal', 'sugar', g.sugar) +
+    '<div>' + submit('Save challenge goals') + '</div></form>');
+}
+function challengeStats(person) {
+  const stats = ['startStats', 'latestStats'].map((key, i) => {
+    const label = i ? 'Latest / final' : 'Starting';
+    return panel('challenge-' + key, label + ' measurements', '<form class="stack" data-form="challenge-stats" data-snapshot="' + key + '"><div class="form-grid">' +
+      Object.entries(statFields).map(([field,[name,unit]]) => numeric(name + ' (' + unit + ')', field, person[key][field],
+        field === 'weight' ? .01 : 0, field === 'bodyFat' ? 100 : 1000, 'any', false)).join('') +
+      '</div><div>' + submit('Save ' + label.toLowerCase() + ' stats') + '</div></form>');
+  }).join('');
+  const rows = Object.entries(statFields).map(([key,[label,unit]]) => {
+    const a = person.startStats[key], b = person.latestStats[key], delta = a !== null && b !== null ? b-a : null;
+    return '<div class="challenge-stat"><span>' + safe(label) + '</span><strong>' + (a === null ? '—' : n(a)) +
+      '</strong><strong>' + (b === null ? '—' : n(b)) + '</strong><small>' +
+      (delta === null ? '—' : (delta > 0 ? '+' : '') + n(delta) + (unit === '%' ? ' pp' : ' lb')) + '</small></div>';
+  }).join('');
+  return section('Starting vs. latest stats', '<p class="muted">Optional scale readings. Body fat and segment muscle values are estimates; use the same measuring method.</p>' +
+    '<div class="challenge-stat stat-head"><small>Measurement</small><small>Start</small><small>Latest</small><small>Change</small></div>' +
+    rows + stats);
+}
+function challengeScene() {
+  const c = state.challenge;
+  if (!c) return section('60-day challenge', '<p>Track two people independently over 60 days. Choose a start date and enter each participant’s name.</p>' +
+    '<form class="stack" data-form="challenge-start"><div class="form-grid">' +
+    input('Participant 1', 'first', '', 'required maxlength="40" placeholder="Your name"') +
+    input('Participant 2', 'second', '', 'required maxlength="40" placeholder="Partner name"') +
+    input('Start date', 'start', dateKey(), 'type="date" required') + '</div>' +
+    '<p class="muted">Default challenge goals: 5 workouts per full week, 10,000 steps per day. Water and fiber targets are optional and editable. Hobby and nutrition goals are tracked separately.</p>' +
+    '<div>' + submit('Start challenge') + '</div></form>' +
+    '<p class="muted">Names, measurements and challenge logs stay on this device and in your exported backup.</p>' +
+    '<div>' + action('Hide challenge tab', 'challenge-delete') + '</div>');
+  const today = dateKey(), end = challengeEnd(c);
+  if (!withinChallenge(c, challengeDate)) challengeDate = availableChallengeDate(c);
+  const p = c.people[challengePerson], d = p.days[challengeDate] ?? emptyChallengeDay(), idx = challengeIndex(c, challengeDate);
+  const week = weekProgress(c, p, challengeDate);
+  const elapsed = Math.max(0, Math.min(DURATION, challengeIndex(c, today)+1));
+  const statuses = dailyChallengeGoals(p, d);
+  const count = statuses.filter(goal => goal.done).length;
+  const completedDays = Object.keys(p.days).length;
+  const disabled = challengeDate > today;
+  const endText = today > end ? 'Challenge ended · review your progress' : today < c.start ? 'Challenge starts soon' : 'Day ' + elapsed + ' of 60';
+  const goals = statuses.map(g => '<div class="item"><div class="row"><strong>' + safe(g.label) + '</strong><small>' +
+    (g.done ? '✓ Complete' : g.current === null ? 'Not logged' : 'Open') + '</small></div>' +
+    (g.target ? '<small>' + (g.current === null ? '—' : n(g.current)) + ' / ' + n(g.target) + ' ' + safe(g.unit) + '</small>' + bar(g.label, g.current ?? 0, g.target) : '') + '</div>').join('');
+  const dateControls = '<div class="actions challenge-dates">' +
+    action('‹', 'challenge-shift', -1, 'aria-label="Previous challenge day"' + (idx === 0 ? ' disabled' : '')) +
+    input('Log date', 'challengeDate', challengeDate, 'type="date" min="' + c.start + '" max="' + end + '"') +
+    action('›', 'challenge-shift', 1, 'aria-label="Next challenge day"' + (idx === DURATION-1 ? ' disabled' : '')) +
+    action('Today', 'challenge-today') + '</div>';
+  const calendar = Array.from({length:DURATION}, (_,i) => {
+    const key = challengeShift(c.start,i), entry = p.days[key], daily = dailyChallengeGoals(p, entry);
+    const status = entry ? daily.filter(g=>g.done).length + '/' + daily.length : '–';
+    return action((i+1) + '<small>' + status + '</small>', 'challenge-pick', key,
+      'aria-label="Challenge day ' + (i+1) + ', ' + safe(dateLabel(key)) + ', ' + (entry ? status + ' goals' : 'no log') + '" aria-pressed="' + (key===challengeDate) + '"' +
+      (entry && daily.every(g=>g.done) ? ' class="challenge-met"' : ''));
+  }).join('');
+  return section('60-day challenge', '<p class="muted">' + dateLabel(c.start, {month:'short',day:'numeric',year:'numeric'}) + ' – ' + dateLabel(end,{month:'short',day:'numeric',year:'numeric'}) + '</p>' +
+    '<div class="stat">' + endText + '</div>' + bar('Challenge calendar progress',elapsed,DURATION) +
+    '<div class="challenge-switch">' + c.people.map((person,i) => action(safe(person.name), 'challenge-person', i, 'aria-pressed="' + (i===challengePerson) + '"')).join('') + '</div>' +
+    '<small>' + completedDays + ' of 60 days logged for ' + safe(p.name) + '</small>') +
+    section('Week ' + week.week + ' · Workouts', '<div class="row"><strong class="stat">' + week.count + ' / ' + week.goal + '</strong><small>' + dateLabel(week.start,{month:'short',day:'numeric'}) + ' – ' + dateLabel(week.end,{month:'short',day:'numeric'}) + '</small></div>' +
+    bar('Weekly workouts',week.count,week.goal) + '<small>Rest days do not count as workouts.' + (week.length < 7 ? ' Final partial-week goal is prorated.' : '') + '</small>') +
+    section('Day ' + (idx+1) + ' · Daily hit list', dateControls + '<p class="muted">' + count + ' of ' + statuses.length + ' daily goals complete</p>' +
+    goals + (disabled ? '<p>This day has not started yet.</p>' :
+      '<form class="stack" data-form="challenge-day"><div class="form-grid">' +
+      numeric('Steps', 'steps', d.steps, 0, 200000, 1, false) +
+      numeric('Water (oz)', 'water', d.water, 0, 500, 'any', false) +
+      numeric('Fiber (g)', 'fiber', d.fiber, 0, 500, 'any', false) +
+      select('Workout status','workout',[['','Not logged'],['done','Workout completed'],['rest','Rest day']],d.workout) + '</div>' +
+      '<h3>Nutrition habits</h3><small>These are personal goals, not required food restrictions.</small>' +
+      (p.goals.redMeat ? challengeCheck('Followed my red-meat goal','redMeat',d.redMeat) : '') +
+      (p.goals.sugar ? challengeCheck('Followed my added-sugar goal','sugar',d.sugar) : '') +
+      '<h3>Hobbies</h3><div class="form-grid">' + hobbies.map((hobby,i)=>challengeCheck(hobby,'hobby'+i,d.hobbies.includes(hobby))).join('') + '</div>' +
+      '<label>Notes<textarea maxlength="500" name="notes">' + safe(d.notes) + '</textarea></label>' +
+      '<div class="actions">' + submit('Save day') + action('Copy regular log', 'challenge-copy', '', 'title="Copy this device’s steps, water and workout into the selected participant’s draft"') +
+      (p.days[challengeDate] ? action('Clear this day', 'challenge-clear-day') : '') + '</div>' +
+      '<small>Copy regular log fills this form only; review and save. It never writes to your normal fitness diary.</small></form>')) +
+    challengeStats(p) +
+    section('60-day calendar', '<p class="muted">Choose any day to view its entries. Fractions show completed daily goals; the weekly workout goal is separate.</p><div class="calendar challenge-calendar">' + calendar + '</div>') +
+    section('Challenge settings', challengeSettings(p) +
+      '<p class="muted">The challenge is local to this device. Both participants’ records are separate; existing partner sharing does not sync them.</p>' +
+      '<div class="actions">' + action('Delete challenge', 'challenge-delete', '', 'class="danger"') + '</div>');
+}
+
 function profile() {
   const p = state.profile;
   const goals = Object.entries(fields).map(([key, [label, unit, fallback]]) =>
     numeric(label + ' (' + unit + ')', key, p[key], key === 'workouts' ? 1 : .01,
       key === 'workouts' ? 7 : key === 'sleep' ? 24 : 10000000,
       ['steps', 'workouts', 'age'].includes(key) ? 1 : 'any', fallback !== null)).join('');
-  return section('Profile and goals', '<form class="stack" data-form="profile"><div class="form-grid">' + goals +
+  return displaySettings() +
+    panel('shortcuts','All tools','<div class="actions">'+action('Training','page','Training')+action('Progress','page','Progress')+
+      action(state.challengeHidden?'Add challenge tab':'Challenge','challenge-open')+'</div>'+panel('profile-review','Weekly check-in',checkinCard()))+
+    panel('profile-targets','Profile and goals',section('Edit goals', '<form class="stack" data-form="profile"><div class="form-grid">' + goals +
     select('Sex', 'sex', [['', 'Unspecified'], ...['Male', 'Female', 'Other'].map(value => [value, value])], p.sex) +
     select('Weekly check-in', 'checkin', weekdays.map((label, index) => [index, label]), p.checkin) +
-    '</div><div>' + submit('Save goals') + '</div></form>') +
-    section('Custom habits', '<form class="stack" data-form="habit"><div class="form-grid">' +
+    '</div><div>' + submit('Save goals') + '</div></form>')) +
+    panel('custom-list','Custom habits',section('Manage habits', '<form class="stack" data-form="habit"><div class="form-grid">' +
     input('Habit name', 'label', '', 'required maxlength="60"') +
     numeric('Target (blank for a checkbox)', 'target', '', .01, 10000000, 'any', false) +
     input('Unit (for numeric targets)', 'unit', '', 'maxlength="20"') + '</div><div>' + submit('Add habit') + '</div></form>' +
-    state.habits.filter(habit => !habit.until).map(habit => '<div class="item row"><strong>' +
-      safe(habit.label) + '</strong>' + action('Archive', 'archive', habit.id) + '</div>').join('')) +
-    '<div id="partner-area">' + partnerCard() + '</div>' +
-    section('Local data', '<p>Keep a backup. Clearing browser data or losing this device can erase your entries. Backups contain personal information.</p>' +
+    '<p class="muted">Archive keeps your history. Delete permanently removes the habit and its entries.</p>' +
+    state.habits.map(habit => '<div class="item row"><strong>' + safe(habit.label) + '</strong><div class="actions">' +
+      (habit.until ? '<small>Archived</small>' : action('Archive', 'archive', habit.id)) +
+      action('Delete', 'delete-habit', habit.id, 'class="danger"') + '</div></div>').join(''))) +
+    panel('builtin-goals', 'Built-in checklist goals', section('Manage checklist',
+      '<p>Remove a goal from the checklist and completion scores. Your logged data stays intact. Restore it here anytime.</p>' +
+      hitList(state, dateKey(), true).filter(g => builtinGoals.includes(g.id)).map(g =>
+        '<div class="item row"><strong>' + safe(g.label) + '</strong>' +
+        action(state.hiddenGoals.includes(g.id) ? 'Restore' : 'Remove', 'toggle-goal', g.id) + '</div>').join(''))) +
+    panel('partner-tools','Partner sync','<div id="partner-area">' + partnerCard() + '</div>') +
+    panel('local-backups','Backup and restore',section('Local data', '<p>Keep a backup. Clearing browser data or losing this device can erase your entries. Backups contain personal information.</p>' +
     '<div class="stack">' + action('Export backup', 'export') +
     '<label>Restore backup (replaces local data)<input type="file" id="restore" accept=".json,application/json"></label>' +
-    '<label>Import personal settings (keeps logs)<input type="file" id="settings" accept=".json,application/json"></label></div>');
+    '<label>Import personal settings (keeps logs)<input type="file" id="settings" accept=".json,application/json"></label></div>'));
 }
 function render() {
+  document.documentElement.dataset.accent=layout.accent;
+  document.documentElement.classList.toggle('large',layout.large);
   for (const detail of app.querySelectorAll('details[data-panel]')) {
     if (detail.open) openPanels.add(detail.dataset.panel);
     else openPanels.delete(detail.dataset.panel);
@@ -548,14 +720,17 @@ function render() {
   const focusValue = focused?.dataset.value;
   const checkedId = focused?.dataset.check;
   const day = state.days[selected] ?? emptyDay();
-  const scenes = { Today: today, Nutrition: nutrition, Training: training, Progress: progress, Profile: profile };
+  if (page === 'Challenge' && state.challengeHidden) page = 'Profile';
+  const scenes = { Today: today, Nutrition: nutrition, Training: training, Progress: progress, Challenge: challengeScene, Profile: profile };
   app.innerHTML = '<div class="page-head"><h1 tabindex="-1">' + page + '</h1>' +
-    (page === 'Profile' ? '' : '<div class="actions date-control">' +
+    (['Profile','Challenge'].includes(page) ? '' : '<div class="actions date-control">' +
       action('‹', 'shift', -1, 'aria-label="Previous day"') + '<strong>' + dateLabel(selected) + '</strong>' +
       action('›', 'shift', 1, 'aria-label="Next day"' + (selected >= dateKey() ? ' disabled' : '')) +
       (selected !== dateKey() ? action('Today', 'today') : '') + '</div>') + '</div>' +
     (storageError ? '<p role="alert">' + safe(storageError) + '</p>' : '') + scenes[page](day);
-  nav.innerHTML = Object.entries(pages).map(([name, icon]) =>
+  const tabs=Object.entries(pages).filter(([key])=>['Today','Nutrition','Profile'].includes(key) || (layout.extras.includes(key) && (key!=='Challenge'||!state.challengeHidden)));
+  nav.classList.toggle('six-tabs', tabs.length===6);
+  nav.innerHTML = tabs.map(([name, icon]) =>
     action('<span aria-hidden="true">' + icon + '</span>' + name, 'page', name,
       page === name ? 'aria-current="page"' : '')).join('');
   updateRestClock();
@@ -589,12 +764,56 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 const actions = {
+  customize(){ actions.page('Profile'); },
+  'edit-steps'(){ quickSteps=!quickSteps;render();if(quickSteps)app.querySelector('[name="steps"]')?.select(); },
+  'layout-preset'(value){
+    updateLayout({...presetLayout(value==='full'),large:layout.large,accent:layout.accent});
+    notify('Layout saved on this device.');
+  },
+  'move-card'(key,button){
+    const order=[...layout.order],i=order.indexOf(key),j=i+(button.dataset.dir==='up'?-1:1);
+    if (i<0||j<0||j>=order.length) return;
+    [order[i],order[j]]=[order[j],order[i]];
+    updateLayout({...layout,order});
+  },
   page(value) {
     page = value;
     editing = null;
     render();
     app.querySelector('h1').focus({ preventScroll: true });
     window.scrollTo(0, 0);
+  },
+  'challenge-open'() {
+    if (state.challengeHidden && !layout.extras.includes('Challenge')) updateLayout({...layout,extras:[...layout.extras,'Challenge']});
+    if (state.challengeHidden) commit(next => { next.challengeHidden = false; }, 'Challenge tab added.');
+    actions.page('Challenge');
+  },
+  'challenge-delete'() {
+    if (state.challenge && !confirm('Delete the 60-day challenge for both participants? All challenge logs and measurements will be removed. Your regular fitness logs will stay.')) return;
+    page = 'Profile';
+    commit(deleteChallenge, 'Challenge tab removed. Regular fitness logs kept.');
+  },
+  'challenge-person'(value) {
+    challengePerson = Number(value); render();
+  },
+  'challenge-pick'(value) {
+    if (state.challenge && withinChallenge(state.challenge, value)) { challengeDate = value; render(); }
+  },
+  'challenge-shift'(value) { actions['challenge-pick'](challengeShift(challengeDate, Number(value))); },
+  'challenge-today'() { if (state.challenge) actions['challenge-pick'](availableChallengeDate(state.challenge)); },
+  'challenge-copy'(_, button) {
+    const day = state.days[challengeDate];
+    if (!day) throw Error('No regular fitness log for this date.');
+    if (!confirm('Copy the regular log on this device into the selected participant’s form?')) return;
+    button.form.elements.steps.value = day.steps;
+    button.form.elements.water.value = waterTotal(day);
+    button.form.elements.workout.value = day.workout;
+    notify('Regular log copied. Review and save the challenge day.');
+  },
+  'challenge-clear-day'() {
+    if (confirm('Clear this participant’s challenge entries for this day?')) commit(next => {
+      delete next.challenge.people[challengePerson].days[challengeDate];
+    }, 'Challenge day cleared.');
   },
   shift: value => changeDate(Number(value) < 0 || selected < dateKey()
     ? shift(selected, Number(value)) : dateKey()),
@@ -627,6 +846,20 @@ const actions = {
       editDay(day => { day.foods = day.foods.filter(food => food.id !== value); }, 'Food deleted.');
     }
   },
+  'delete-habit'(value) {
+    const habit = state.habits.find(h => h.id === value);
+    if (habit && confirm('Permanently delete “' + habit.label + '” and all of its past entries? This cannot be undone.')) {
+      commit(next => deleteHabit(next, value), 'Habit and its entries deleted.');
+    }
+  },
+  'toggle-goal'(value) {
+    if (!builtinGoals.includes(value)) return;
+    const hide = !state.hiddenGoals.includes(value);
+    commit(next => {
+      next.hiddenGoals = next.hiddenGoals.filter(id => id !== value);
+      if (hide) next.hiddenGoals.push(value);
+    }, hide ? 'Goal removed. Your logs are unchanged.' : 'Goal restored.');
+  },
   archive(value) {
     commit(next => { next.habits.find(habit => habit.id === value).until = shift(dateKey(), 1); }, 'Habit archived for future days.');
   },
@@ -656,6 +889,8 @@ const actions = {
   'partner-logout'() {
     storePartnerSession(sessionStorage, null);
     partnerSession = null;
+    paired = false;
+    invitation = '';
     sharedRows = [];
     sharing = false;
     partnerStatus = '';
@@ -735,6 +970,40 @@ function addFoodSnapshots(day, foods, meal) {
   day.foods.push(...foods.map(food => ({ ...foodSnapshot(food), id: makeId(), meal })));
 }
 const forms = {
+  'quick-steps'(data){ quickSteps=false; editDay(day=>{day.steps=Number(data.steps);},'Steps saved.'); },
+  'challenge-start'(data) {
+    if (state.challenge) throw Error('A challenge already exists.');
+    const first = data.first.trim(), second = data.second.trim();
+    if (!first || !second) throw Error('Enter both names.');
+    const c = newChallenge(data.start, [first,second]);
+    challengeDate = availableChallengeDate(c);
+    challengePerson = 0;
+    commit(next => { next.challenge = c; next.challengeHidden = false; }, '60-day challenge started.');
+  },
+  'challenge-day'(data) {
+    if (!state.challenge || !withinChallenge(state.challenge,challengeDate) || challengeDate > dateKey()) throw Error('Choose a challenge day that has started.');
+    commit(next => {
+      const person = next.challenge.people[challengePerson];
+      const previous = person.days[challengeDate] ?? emptyChallengeDay();
+      person.days[challengeDate] = { steps: optionalNumber(data.steps), water: optionalNumber(data.water),
+        fiber: optionalNumber(data.fiber), workout: data.workout,
+        redMeat: person.goals.redMeat ? data.redMeat === 'on' : previous.redMeat,
+        sugar: person.goals.sugar ? data.sugar === 'on' : previous.sugar,
+        hobbies: hobbies.filter((_,i) => data['hobby'+i] === 'on'), notes: data.notes.trim() };
+    }, 'Challenge day saved.');
+  },
+  'challenge-goals'(data) {
+    commit(next => { next.challenge.people[challengePerson].goals = {
+      steps: Number(data.steps), workouts: Number(data.workouts),
+      water: optionalNumber(data.water), fiber: optionalNumber(data.fiber),
+      redMeat: data.redMeat === 'on', sugar: data.sugar === 'on' }; }, 'Challenge goals saved.');
+  },
+  'challenge-stats'(data, form) {
+    const which = form.dataset.snapshot;
+    if (!['startStats','latestStats'].includes(which)) throw Error('Invalid measurement period.');
+    commit(next => { next.challenge.people[challengePerson][which] =
+      Object.fromEntries(Object.keys(statFields).map(key => [key,optionalNumber(data[key])])); }, 'Challenge measurements saved.');
+  },
   food(data) {
     const entry = { id: editing ?? makeId(), name: data.name.trim(), meal: data.meal,
       ...Object.fromEntries(macros.map(key => [key, Number(data[key])])) };
@@ -800,13 +1069,25 @@ const forms = {
       button.disabled = false;
     }
   },
+  async 'invite-person'(data) {
+    const original = partnerSession;
+    const code = await invitePartner(original, data.email);
+    if (partnerSession !== original) return;
+    invitation = code;
+    render();
+  },
+  async 'join-partner'(data) {
+    const original = partnerSession;
+    await acceptPartner(original, data.email, data.code);
+    if (partnerSession === original) await refreshPartner();
+  },
   async 'partner-login'(data, form) {
     const button = form.querySelector('button[type="submit"], button.primary');
     button.disabled = true;
     try {
       const configuration = partnerConfig(data.url.trim(), data.key.trim());
       const session = await signInPartner(configuration, data.email.trim(), data.password);
-      await loadPartnerPair(session);
+      paired = Boolean(await loadPartnerPair(session));
       storePartnerSession(sessionStorage, session);
       partnerSession = session;
       render();
@@ -977,7 +1258,24 @@ async function compressPhoto(file) {
 }
 document.addEventListener('change', async event => {
   const control = event.target;
+  const group=control.dataset.layout;
+  if (group || control.name==='layoutColor') {
+    try {
+      const next={...layout};
+      if (!group) next.accent=control.value;
+      else if(group==='large') next.large=control.checked;
+      else {
+        const keys=group==='visible'?layout.order:Object.keys(optionsLayout);
+        next[group]=keys.filter(k=>k===control.value?control.checked:layout[group].includes(k));
+      }
+      if (group==='extras' && control.value==='Challenge' && control.checked && state.challengeHidden)
+        commit(next=>{next.challengeHidden=false;},'Challenge tab restored.');
+      updateLayout(next);
+    } catch {render();notify('Could not save layout. Check device storage.');}
+    return;
+  }
   const id = control.dataset.check;
+  if (control.name === 'challengeDate') { actions['challenge-pick'](control.value); return; }
   if (control.name === 'planDate' && control.value) {
     planDate = control.value;
     for (const meal of meals) control.form.elements[meal].value = state.plans[planDate]?.[meal] ?? '';
@@ -1074,3 +1372,4 @@ render();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Offline setup failed:', error));
 }
+

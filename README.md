@@ -27,10 +27,17 @@ In **Nutrition → Meal prep**, enter ingredients in grams with nutrition per 10
 Partner sync needs a Supabase project and two provisioned accounts. It is optional and separate from the local app:
 
 1. Create the two users under the project's Authentication settings. Use each person's own email and password and keep signups closed for a private installation.
-2. Run [partner.sql](supabase/partner.sql) in the SQL editor. Insert a single row in `public.partner_pairs` with the two Auth user UUIDs as `first_user` and `second_user`.
+2. Run [partner.sql](supabase/partner.sql) in the SQL editor. Then run [invitations.sql](supabase/invitations.sql). Use two verified accounts. Under Profile, one person generates a code for the other person’s email. The recipient enters the sender’s email and code within ten minutes. Each account opts into sharing separately. Only weekly summaries are shared.
 3. Each person opens **Profile → Partner sync** and enters the project URL, the project's **publishable** key, and their own sign-in. Use a self-owned project. Keep service role keys private.
 4. Each person presses **Start sharing**. The current weekly summary refreshes while the app is open, including after reconnecting. Sharing pauses when you sign out or reload and can be re-enabled from Profile. Use **Delete my shared summaries** to remove earlier published totals.
 
 The dashboard publishes numerical goal completion and whether a check-in happened. Raw food, steps, water, weigh-ins, photos, and notes stay local. The project owner can administer the shared data.
 
 The weight panel uses a rough Mifflin–St Jeor resting estimate scaled by assumed activity. See [the original equation](https://pubmed.ncbi.nlm.nih.gov/2305711/) and the [USDA API guide](https://fdc.nal.usda.gov/api-guide/).
+
+
+## Optional 60-day challenge
+
+Open **Challenge** and choose a start date and two participant names. Each person has separate starting/latest body stats, daily steps, water, fiber, workout/rest status, optional nutrition habits, hobbies, notes, weekly workout progress and a 60-day calendar. The default challenge goals are 10,000 steps daily and five workouts per seven-day challenge week (the final four-day week is prorated). Water and fiber goals are optional and can be configured separately for each participant. Arm/leg fields are interpreted as segment muscle mass in pounds. These are optional readings, not medical assessments.
+
+Challenge data is private, local and included in the normal JSON backup; it is not sent through partner summary sharing. Copy regular log copies the current device's step, water and workout totals into the selected participant's draft, which must be reviewed and saved. It doesn't write back to the regular diary. Delete challenge removes both participants' challenge records and hides the tab, without deleting the regular diary. Add challenge tab under Profile to start another challenge. Export a backup before deletion if you want to retain the old records.

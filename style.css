@@ -45,3 +45,36 @@ hr{border:0;border-top:1px solid var(--edge);margin:16px 0}
 .disclosure-body{padding-top:8px}
 .card .disclosure{margin:8px 0 0}
 .card .disclosure>summary{border-color:transparent;padding-inline:0;font-weight:550}
+
+
+/* Optional 60-day challenge, kept separate from the normal diary. */
+.challenge-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0 6px}
+.challenge-switch button{overflow-wrap:anywhere;font-weight:650}
+.challenge-switch button[aria-pressed=true]{background:var(--track)}
+.challenge-dates{display:grid;grid-template-columns:44px minmax(0,1fr) 44px auto;align-items:end;margin-block:8px 12px;gap:5px}
+.challenge-dates input{padding:7px 4px}
+.challenge-stat{display:grid;grid-template-columns:minmax(0,1.65fr) repeat(3,minmax(0,1fr));gap:5px;padding:9px 0;border-top:1px solid var(--edge);align-items:center;font-size:.85rem}
+.challenge-stat>*:not(:first-child){text-align:right;overflow-wrap:anywhere}
+.challenge-stat.stat-head{border-top:0}.challenge-met{background:var(--track);color:var(--lime)}.danger{border-color:#b16b64}
+nav.six-tabs button{font-size:clamp(.58rem,2.25vw,.8rem);min-width:0}
+@media(max-width:355px){.challenge-dates{grid-template-columns:40px minmax(0,1fr) 40px}.challenge-dates button:last-child{grid-column:1/-1}}
+:root[data-accent=sky]{--lime:#8cdafa;--track:#203944}
+:root[data-accent=rose]{--lime:#ffb1c6;--track:#4e2934}
+:root[data-accent=violet]{--lime:#c2b2ff;--track:#362e50}
+:root[data-theme=light][data-accent=sky]{--lime:#006382;--track:#d6edf6}
+:root[data-theme=light][data-accent=rose]{--lime:#a32750;--track:#fbe1e9}
+:root[data-theme=light][data-accent=violet]{--lime:#6840ae;--track:#ece4fc}
+:root.large{font-size:18px}
+input,select,textarea{font-size:max(1rem,16px)}
+.layout-link{text-align:center;margin:16px 0}
+.layout-link button{color:var(--lime);background:transparent;border:0}
+button[data-action=layout-preset][aria-pressed=true]{background:var(--track);font-weight:700}
+button[data-action=move-card]{width:44px}
+button:disabled{opacity:.5}
+.card .disclosure>summary{border-top:1px solid var(--edge);border-radius:0}
+nav:not(.six-tabs) button{font-size:clamp(.75rem,3vw,.92rem)}
+nav.six-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+nav.six-tabs button{font-size:.8rem;max-width:none}
+nav.six-tabs button span{display:none}
+@media(min-width:520px){nav.six-tabs{display:flex}nav.six-tabs button span{display:block}}
+@media(max-width:390px){.large .form-grid{grid-template-columns:1fr}}
