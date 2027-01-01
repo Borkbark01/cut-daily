@@ -83,3 +83,18 @@ nav.six-tabs button span{display:none}
 
 button.remove-food{background:#ffabab;color:#351010;border-color:#ffabab}
 .brand img{vertical-align:middle;border-radius:9px;margin-right:10px}
+
+.date-control{max-width:390px}
+.date-control button{min-width:44px}
+#date-toggle{font-weight:650;background:var(--panel);font-size:.94rem}
+#date-toggle span{color:var(--lime)}
+#date-toggle[aria-expanded=true]{border-color:var(--lime)}
+#date-menu{margin-top:8px;padding:10px;border-radius:18px;border:1px solid var(--edge);background:var(--panel)}
+.month-controls{display:grid;grid-template-columns:44px 1fr 1fr 44px;gap:6px}
+.month-controls select{padding-inline:4px;font-size:16px}
+#date-menu .calendar{margin:12px 0;text-align:center}
+#date-menu .calendar button{min-width:0;font-size:.94rem;background:transparent;border-color:transparent}
+#date-menu .calendar small{color:var(--muted);font-size:.75rem}
+#date-menu .calendar [aria-current=date]{border-color:var(--lime)}
+#date-menu .calendar [aria-pressed=true]{background:var(--lime);color:var(--on-accent);font-weight:750}
+#date-menu .future-day{font-size:.94rem;opacity:.55}

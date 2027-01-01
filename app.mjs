@@ -139,6 +139,65 @@ function habitMarkup(item) {
     (item.current !== undefined ? '<small>' + n(item.current) + ' / ' + n(item.target) + ' ' + safe(item.unit) +
       '</small>' + bar(item.label, item.current, item.target) : '') + controls + '</div>';
 }
+function dateControls() {
+  const label = dateLabel(selected, { weekday:'short', month:'short', day:'numeric', year:'numeric' });
+  return '<div class="date-control"><div class="actions">' +
+    action('‹', 'shift', -1, 'aria-label="Previous day"') +
+    action(safe(label) + ' <span aria-hidden="true">▾</span>', 'toggle-dates', '',
+      'id="date-toggle" aria-expanded="false" aria-controls="date-menu"') +
+    action('›', 'shift', 1, 'aria-label="Next day"' + (selected >= dateKey() ? ' disabled' : '')) +
+    (selected !== dateKey() ? action('Today', 'today') : '') +
+    '</div><div id="date-menu" hidden role="group" aria-label="Choose a date"></div></div>';
+}
+function hideDates(focus = false) {
+  const menu = document.getElementById('date-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  const toggle = document.getElementById('date-toggle');
+  toggle.setAttribute('aria-expanded', 'false');
+  if (focus) toggle.focus({preventScroll:true});
+}
+function showDates(key, focus) {
+  const menu = document.getElementById('date-menu');
+  const today = dateKey(), latest = shiftMonth(today, 0);
+  const start = key > latest ? latest : shiftMonth(key, 0);
+  const year = start.slice(0,4), month = start.slice(5,7);
+  const years = Array.from({length: Math.max(101, Number(latest.slice(0,4)) - Number(year) + 1)}, (_, i) => {
+    const y = String(Number(latest.slice(0,4)) - i);
+    return [y,y];
+  });
+  const months = Array.from({length:12}, (_,i) => {
+    const value = String(i+1).padStart(2,'0');
+    const date = year + '-' + value + '-01';
+    return '<option value="' + value + '"' + (value === month ? ' selected' : '') +
+      (date > latest ? ' disabled' : '') + '>' + safe(dateLabel(date,{month:'short'})) + '</option>';
+  });
+  menu.innerHTML = '<div class="month-controls">' +
+    action('‹','browse-month',-1,'aria-label="Previous month"') +
+    '<select aria-label="Month" id="jump-month">' + months.join('') + '</select>' +
+    '<select aria-label="Year" id="jump-year">' + options(years,year) + '</select>' +
+    action('›','browse-month',1,'aria-label="Next month"' + (start === latest ? ' disabled' : '')) +
+    '</div><div class="calendar">' +
+    ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d => '<small>' + d + '</small>').join('') +
+    monthGrid(start).map(date => {
+      if (!date) return '<span></span>';
+      const day = Number(date.slice(-2));
+      if (date > today) return '<span class="future-day">' + day + '</span>';
+      return action(day,'jump-date',date,'aria-label="' + safe(dateLabel(date,{month:'long',day:'numeric',year:'numeric'})) +
+        '" aria-pressed="' + (date === selected) + '"' + (date === today ? ' aria-current="date"' : ''));
+    }).join('') + '</div><div class="row">' + action('Go to today','jump-date',today) + action('Close','toggle-dates') + '</div>';
+  menu.hidden = false;
+  menu.dataset.month = start;
+  document.getElementById('date-toggle').setAttribute('aria-expanded','true');
+  const target = menu.querySelector(focus);
+  (target && !target.disabled ? target : menu.querySelector('#jump-month')).focus({preventScroll:true});
+}
+document.addEventListener('click', event => {
+  if (!event.target.closest('.date-control')) hideDates();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') hideDates(true);
+});
 function calendar() {
   const end = dateKey();
   const month = dateLabel(calendarMonth, { month: 'long', year: 'numeric' });
@@ -779,10 +838,7 @@ function render() {
   const day = state.days[selected] ?? emptyDay();
   const scenes = { Today: today, Nutrition: nutrition, Training: training, Progress: progress, Challenge: challengeScene, Profile: profile };
   app.innerHTML = '<div class="page-head"><h1 tabindex="-1">' + page + '</h1>' +
-    (['Profile','Challenge'].includes(page) ? '' : '<div class="actions date-control">' +
-      action('‹', 'shift', -1, 'aria-label="Previous day"') + '<strong>' + dateLabel(selected) + '</strong>' +
-      action('›', 'shift', 1, 'aria-label="Next day"' + (selected >= dateKey() ? ' disabled' : '')) +
-      (selected !== dateKey() ? action('Today', 'today') : '') + '</div>') + '</div>' +
+    (['Profile','Challenge'].includes(page) ? '' : dateControls()) + '</div>' +
     (storageError ? '<p role="alert">' + safe(storageError) + '</p>' : '') + scenes[page](day);
   const tabs=Object.entries(pages).filter(([key])=>['Today','Nutrition','Challenge','Profile'].includes(key) || layout.extras.includes(key));
   nav.classList.toggle('six-tabs', tabs.length===6);
@@ -871,6 +927,19 @@ const actions = {
     if (confirm('Clear this participant’s challenge entries for this day?')) commit(next => {
       delete next.challenge.people[challengePerson].days[challengeDate];
     }, 'Challenge day cleared.');
+  },
+  'toggle-dates'() {
+    if (document.getElementById('date-menu').hidden) showDates(selected, '[aria-pressed="true"]');
+    else hideDates(true);
+  },
+  'browse-month'(value) {
+    showDates(shiftMonth(document.getElementById('date-menu').dataset.month, Number(value)),
+      '[data-action="browse-month"][data-value="' + value + '"]');
+  },
+  'jump-date'(value) {
+    if (value !== selected && value <= dateKey()) changeDate(value);
+    hideDates();
+    document.getElementById('date-toggle').focus({preventScroll:true});
   },
   shift: value => changeDate(Number(value) < 0 || selected < dateKey()
     ? shift(selected, Number(value)) : dateKey()),
@@ -1338,6 +1407,11 @@ async function compressPhoto(file) {
   }
 }
 document.addEventListener('change', async event => {
+  if (['jump-month','jump-year'].includes(event.target.id)) {
+    const key = document.getElementById('jump-year').value + '-' + document.getElementById('jump-month').value + '-01';
+    showDates(key, '#' + event.target.id);
+    return;
+  }
   const control = event.target;
   const group=control.dataset.layout;
   if (group || control.name==='layoutColor') {
